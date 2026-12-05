@@ -65,7 +65,7 @@ export default function App(){
  const roomRef=useRef<Room|null>(null)
  const remotePointRef=useRef<{x:number;y:number}|null>(null)
  const id=getClientId()
- const isOnline=!!supabase
+ const isOnline=!!supabaseUrl && !!supabaseKey
  const filtered=useMemo(()=>GAMES.filter(g=>(category==='All Games'||g.category===category)&&(`${g.name} ${g.description}`).toLowerCase().includes(search.toLowerCase())),[category,search])
  const [chatDraft,setChatDraft]=useState('')
  const [gameInput,setGameInput]=useState('')
