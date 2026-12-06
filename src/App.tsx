@@ -309,7 +309,7 @@ export default function App() {
           notify('Could not connect to Spriggo. Please refresh and try again.')
           return
         }
-        user = data.user
+        user={user ?? undefined}
       }
 
       if (!user || cancelled) return
