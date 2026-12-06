@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
-import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import {
+  createClient,
+  type RealtimeChannel,
+  type SupabaseClient,
+  type User,
+} from '@supabase/supabase-js'
 import {
   ArrowLeft,
   ArrowRight,
@@ -10,7 +15,6 @@ import {
   DoorOpen,
   Eye,
   EyeOff,
-  Gamepad2,
   LogOut,
   MessageCircle,
   Palette,
@@ -23,9 +27,11 @@ import {
   Users,
   X,
   Zap,
+  type LucideIcon,
 } from 'lucide-react'
 
 type GameId = 'truth' | 'questions' | 'draw' | 'rather' | 'identity'
+type PromptKind = 'TRUTH' | 'DARE'
 
 type Player = {
   id: string
@@ -57,13 +63,34 @@ type GameInfo = {
   description: string
   category: string
   players: string
-  icon: typeof Gamepad2
+  icon: LucideIcon
 }
 
 type GameBroadcast = {
   gameStarted?: boolean
   gamePrompt?: string
+  gameKind?: PromptKind
   gameChoice?: [string, string] | null
+}
+
+type PresencePayload = {
+  username?: string
+  rp?: number
+  isHost?: boolean
+}
+
+type Segment = {
+  px: number
+  py: number
+  x: number
+  y: number
+  color: string
+  width: number
+}
+
+type DrawPayload = {
+  uid: string
+  segments: Segment[]
 }
 
 type RpcRoomResult = {
@@ -73,6 +100,8 @@ type RpcRoomResult = {
   room_code?: string
   [key: string]: unknown
 }
+
+const ROOM_COLUMNS = 'id, room_code, game, host_id, status'
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
 
@@ -88,8 +117,45 @@ const supabase: SupabaseClient | null =
           persistSession: true,
           autoRefreshToken: true,
         },
+        realtime: {
+          params: { eventsPerSecond: 30 },
+        },
       })
     : null
+
+// Shared promise so React StrictMode (or any double call) never signs in twice
+// and ends up with a session that does not match the user id kept in state.
+let authPromise: Promise<User | null> | null = null
+
+function ensureUser(): Promise<User | null> {
+  const client = supabase
+
+  if (!client) return Promise.resolve(null)
+
+  if (!authPromise) {
+    authPromise = (async () => {
+      const { data: sessionData, error: sessionError } =
+        await client.auth.getSession()
+
+      if (sessionError) throw sessionError
+
+      if (sessionData.session?.user) return sessionData.session.user
+
+      const { data, error } = await client.auth.signInAnonymously()
+
+      if (error || !data.user) {
+        throw error ?? new Error('Anonymous sign-in failed.')
+      }
+
+      return data.user
+    })().catch((error: unknown) => {
+      authPromise = null
+      throw error
+    })
+  }
+
+  return authPromise
+}
 
 const GAMES: GameInfo[] = [
   {
@@ -285,6 +351,8 @@ const RANKS = [
   { name: 'Unemployed', min: 5000 },
 ]
 
+const ROOM_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
 function getRank(rp: number) {
   return [...RANKS].reverse().find((rank) => rp >= rank.min) ?? RANKS[0]
 }
@@ -293,8 +361,46 @@ function randomItem<T>(items: T[]): T {
   return items[Math.floor(Math.random() * items.length)]
 }
 
+function randomKind(): PromptKind {
+  return Math.random() < 0.5 ? 'TRUTH' : 'DARE'
+}
+
 function makeId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
+}
+
+function makeRoomCode(length = 6) {
+  let code = ''
+
+  for (let i = 0; i < length; i += 1) {
+    code += ROOM_CODE_ALPHABET[
+      Math.floor(Math.random() * ROOM_CODE_ALPHABET.length)
+    ]
+  }
+
+  return code
+}
+
+// Supabase errors are often plain objects, not Error instances, so
+// `error instanceof Error` alone hides the real reason.
+function errorMessage(error: unknown, fallback = 'Unknown error') {
+  if (error instanceof Error && error.message) return error.message
+
+  if (typeof error === 'string' && error) return error
+
+  if (error && typeof error === 'object') {
+    const candidate = error as { message?: unknown; details?: unknown }
+
+    if (typeof candidate.message === 'string' && candidate.message) {
+      return candidate.message
+    }
+
+    if (typeof candidate.details === 'string' && candidate.details) {
+      return candidate.details
+    }
+  }
+
+  return fallback
 }
 
 function extractRoomId(data: unknown): string | null {
@@ -307,14 +413,10 @@ function extractRoomId(data: unknown): string | null {
     }
   }
 
-  if (data && typeof data === 'object') {
+  if (data && typeof data === 'object' && !Array.isArray(data)) {
     const result = data as RpcRoomResult
 
-    const candidates = [
-      result.room_id,
-      result.id,
-      result.roomId,
-    ]
+    const candidates = [result.room_id, result.id, result.roomId]
 
     for (const candidate of candidates) {
       if (typeof candidate === 'string' && candidate.length > 0) {
@@ -324,6 +426,56 @@ function extractRoomId(data: unknown): string | null {
   }
 
   return null
+}
+
+async function fetchRoomById(roomId: string): Promise<Room | null> {
+  if (!supabase) return null
+
+  const { data, error } = await supabase
+    .from('rooms')
+    .select(ROOM_COLUMNS)
+    .eq('id', roomId)
+    .maybeSingle()
+
+  if (error) throw error
+
+  return (data as Room | null) ?? null
+}
+
+async function fetchRoomByCode(roomCode: string): Promise<Room | null> {
+  if (!supabase) return null
+
+  const { data, error } = await supabase
+    .from('rooms')
+    .select(ROOM_COLUMNS)
+    .eq('room_code', roomCode)
+    .order('id', { ascending: false })
+    .limit(1)
+    .maybeSingle()
+
+  if (error) throw error
+
+  return (data as Room | null) ?? null
+}
+
+// Works whether the RPC returns an id, a row, a list of rows, a room code or
+// nothing at all.
+async function resolveRoom(
+  rpcData: unknown,
+  roomCode: string
+): Promise<Room | null> {
+  const rpcId = extractRoomId(rpcData)
+
+  if (rpcId) {
+    try {
+      const byId = await fetchRoomById(rpcId)
+      if (byId) return byId
+    } catch {
+      // fall through to the room code lookup
+    }
+  }
+
+  return fetchRoomByCode(roomCode)
 }
 
 export default function App() {
@@ -345,6 +497,7 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [roomLoading, setRoomLoading] = useState(false)
   const [gamePrompt, setGamePrompt] = useState('')
+  const [promptKind, setPromptKind] = useState<PromptKind>('TRUTH')
   const [gameInput, setGameInput] = useState('')
   const [gameStarted, setGameStarted] = useState(false)
   const [gameChoice, setGameChoice] = useState<[string, string] | null>(null)
@@ -356,11 +509,14 @@ export default function App() {
   const [rankCelebration, setRankCelebration] = useState(false)
   const [savingUsername, setSavingUsername] = useState(false)
 
-  const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null)
+  const channelRef = useRef<RealtimeChannel | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const chatEndRef = useRef<HTMLDivElement | null>(null)
   const noticeTimerRef = useRef<number | null>(null)
-  const cancelledRef = useRef(false)
+  const drawTimerRef = useRef<number | null>(null)
+  const lastPointRef = useRef<{ x: number; y: number } | null>(null)
+  const pendingSegmentsRef = useRef<Segment[]>([])
+  const gameStateRef = useRef<GameBroadcast>({})
 
   const notify = useCallback((message: string) => {
     setNotice(message)
@@ -372,29 +528,32 @@ export default function App() {
     noticeTimerRef.current = window.setTimeout(() => {
       setNotice('')
       noticeTimerRef.current = null
-    }, 4000)
+    }, 5000)
   }, [])
 
-  const loadProfile = useCallback(async (id: string) => {
-    if (!supabase) return
+  const loadProfile = useCallback(
+    async (id: string) => {
+      if (!supabase) return
 
-    const { data, error } = await supabase
-      .from('profiles')
-      .select('id, username, rp')
-      .eq('id', id)
-      .maybeSingle()
+      const { data, error } = await supabase
+        .from('profiles')
+        .select('id, username, rp')
+        .eq('id', id)
+        .maybeSingle()
 
-    if (error) {
-      notify('Could not load your player profile.')
-      return
-    }
+      if (error) {
+        notify('Could not load your player profile.')
+        return
+      }
 
-    if (data) {
-      setUsername(data.username ?? '')
-      setUsernameInput(data.username ?? '')
-      setRankXp(data.rp ?? 0)
-    }
-  }, [notify])
+      if (data) {
+        setUsername(data.username ?? '')
+        setUsernameInput(data.username ?? '')
+        setRankXp(data.rp ?? 0)
+      }
+    },
+    [notify]
+  )
 
   const loadLeaderboard = useCallback(async () => {
     if (!supabase) return
@@ -418,55 +577,42 @@ export default function App() {
 
   useEffect(() => {
     let cancelled = false
-    cancelledRef.current = false
 
     async function initialise() {
       if (!supabase) {
-        notify('Supabase configuration is missing. Check your Cloudflare environment variables.')
+        notify(
+          'Supabase configuration is missing. Check your Cloudflare environment variables.'
+        )
         setLoading(false)
         return
       }
 
-      const { data: sessionData, error: sessionError } =
-        await supabase.auth.getSession()
+      try {
+        const user = await ensureUser()
 
-      if (sessionError) {
-        notify('Could not connect to Spriggo. Please refresh.')
-        setLoading(false)
-        return
+        if (cancelled || !user) return
+
+        setUserId(user.id)
+        await loadProfile(user.id)
+        await loadLeaderboard()
+      } catch (error) {
+        notify(`Could not connect to Spriggo: ${errorMessage(error)}`)
+      } finally {
+        if (!cancelled) setLoading(false)
       }
-
-      let user = sessionData.session?.user ?? null
-
-      if (!user) {
-        const { data, error } = await supabase.auth.signInAnonymously()
-
-        if (error || !data.user) {
-          notify('Could not connect to Spriggo. Please refresh and try again.')
-          setLoading(false)
-          return
-        }
-
-        user = data.user
-      }
-
-      if (cancelled) return
-
-      setUserId(user.id)
-      await loadProfile(user.id)
-      await loadLeaderboard()
-
-      if (!cancelled) setLoading(false)
     }
 
     void initialise()
 
     return () => {
       cancelled = true
-      cancelledRef.current = true
 
       if (noticeTimerRef.current !== null) {
         window.clearTimeout(noticeTimerRef.current)
+      }
+
+      if (drawTimerRef.current !== null) {
+        window.clearTimeout(drawTimerRef.current)
       }
 
       if (channelRef.current) {
@@ -494,8 +640,7 @@ export default function App() {
 
   const filteredGames = useMemo(() => {
     return GAMES.filter((game) => {
-      const matchesCategory =
-        category === 'All' || game.category === category
+      const matchesCategory = category === 'All' || game.category === category
 
       const query = search.trim().toLowerCase()
 
@@ -507,6 +652,18 @@ export default function App() {
       return matchesCategory && matchesSearch
     })
   }, [category, search])
+
+  function requireUsername(action: string) {
+    if (username) return true
+
+    notify(`Choose and save a username before you ${action}.`)
+
+    document
+      .getElementById('profile')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+
+    return false
+  }
 
   async function saveUsername() {
     if (!supabase || !userId || savingUsername) return
@@ -523,10 +680,7 @@ export default function App() {
     try {
       const { error } = await supabase
         .from('profiles')
-        .upsert(
-          { id: userId, username: clean },
-          { onConflict: 'id' }
-        )
+        .upsert({ id: userId, username: clean }, { onConflict: 'id' })
 
       if (error) {
         if (error.code === '23505') {
@@ -538,6 +692,7 @@ export default function App() {
       }
 
       setUsername(clean)
+      setUsernameInput(clean)
 
       if (channelRef.current) {
         await channelRef.current.track({
@@ -547,33 +702,44 @@ export default function App() {
         })
       }
 
+      void loadLeaderboard()
       notify('Username saved.')
     } catch (error) {
-      notify(
-        error instanceof Error
-          ? error.message
-          : 'Could not save your username.'
-      )
+      notify(errorMessage(error, 'Could not save your username.'))
     } finally {
       setSavingUsername(false)
     }
   }
 
-  function resetGameState() {
-    setGameStarted(false)
-    setGamePrompt('')
-    setGameInput('')
-    setPrivateSecret('')
-    setGameChoice(null)
-    setSelectedChoice('')
-    setIsDrawing(false)
-
+  function wipeCanvas() {
     const canvas = canvasRef.current
     const context = canvas?.getContext('2d')
 
     if (canvas && context) {
       context.clearRect(0, 0, canvas.width, canvas.height)
     }
+  }
+
+  function resetGameState() {
+    setGameStarted(false)
+    setGamePrompt('')
+    setPromptKind('TRUTH')
+    setGameInput('')
+    setPrivateSecret('')
+    setGameChoice(null)
+    setSelectedChoice('')
+    setIsDrawing(false)
+
+    gameStateRef.current = {}
+    pendingSegmentsRef.current = []
+    lastPointRef.current = null
+
+    if (drawTimerRef.current !== null) {
+      window.clearTimeout(drawTimerRef.current)
+      drawTimerRef.current = null
+    }
+
+    wipeCanvas()
   }
 
   function disconnectRoom() {
@@ -612,15 +778,11 @@ export default function App() {
 
     channel
       .on('presence', { event: 'sync' }, () => {
-        const state = channel.presenceState()
+        const state = channel.presenceState<PresencePayload>()
         const onlinePlayers: Player[] = []
 
         Object.entries(state).forEach(([id, entries]) => {
-          const entry = entries[0] as {
-            username?: string
-            rp?: number
-            isHost?: boolean
-          } | undefined
+          const entry = entries[0]
 
           if (!entry) return
 
@@ -634,6 +796,20 @@ export default function App() {
         })
 
         setPlayers(onlinePlayers)
+      })
+      .on('presence', { event: 'join' }, () => {
+        // Let late joiners catch up with the current game.
+        if (nextRoom.host_id !== userId) return
+
+        const state = gameStateRef.current
+
+        if (!state.gameStarted) return
+
+        void channel.send({
+          type: 'broadcast',
+          event: 'game-state',
+          payload: state,
+        })
       })
       .on('broadcast', { event: 'chat' }, ({ payload }) => {
         const message = payload as Message
@@ -651,6 +827,8 @@ export default function App() {
       .on('broadcast', { event: 'game-state' }, ({ payload }) => {
         const state = payload as GameBroadcast
 
+        if (!state) return
+
         if (typeof state.gameStarted === 'boolean') {
           setGameStarted(state.gameStarted)
         }
@@ -659,36 +837,43 @@ export default function App() {
           setGamePrompt(state.gamePrompt)
         }
 
+        if (state.gameKind === 'TRUTH' || state.gameKind === 'DARE') {
+          setPromptKind(state.gameKind)
+        }
+
         if (state.gameChoice !== undefined) {
           setGameChoice(state.gameChoice)
           setSelectedChoice('')
         }
       })
       .on('broadcast', { event: 'draw' }, ({ payload }) => {
-        const stroke = payload as {
-          x: number
-          y: number
-          px: number
-          py: number
-          color: string
-          width: number
+        const data = payload as DrawPayload
+
+        // The drawer already painted these strokes locally.
+        if (!data || data.uid === userId || !Array.isArray(data.segments)) {
+          return
         }
 
-        if (
-          typeof stroke.x === 'number' &&
-          typeof stroke.y === 'number' &&
-          typeof stroke.px === 'number' &&
-          typeof stroke.py === 'number'
-        ) {
-          drawLine(
-            stroke.px,
-            stroke.py,
-            stroke.x,
-            stroke.y,
-            stroke.color,
-            stroke.width
-          )
+        for (const segment of data.segments) {
+          if (
+            typeof segment.x === 'number' &&
+            typeof segment.y === 'number' &&
+            typeof segment.px === 'number' &&
+            typeof segment.py === 'number'
+          ) {
+            drawLine(
+              segment.px,
+              segment.py,
+              segment.x,
+              segment.y,
+              segment.color,
+              segment.width
+            )
+          }
         }
+      })
+      .on('broadcast', { event: 'clear-drawing' }, () => {
+        wipeCanvas()
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
@@ -707,71 +892,39 @@ export default function App() {
     channelRef.current = channel
   }
 
-  async function loadRoomById(roomId: string): Promise<Room | null> {
-    if (!supabase) return null
-
-    const { data, error } = await supabase
-      .from('rooms')
-      .select('*')
-      .eq('id', roomId)
-      .single()
-
-    if (error || !data) {
-      throw new Error(error?.message ?? 'Could not load the room.')
-    }
-
-    return data as Room
-  }
-
   async function createRoom(game: GameId) {
     if (!supabase || !userId || roomLoading) return
 
-    if (!username) {
-      notify('Choose a username before creating a room.')
-      return
-    }
+    if (!requireUsername('create a room')) return
 
     setRoomLoading(true)
 
     try {
-      const roomCode = Math.random()
-        .toString(36)
-        .substring(2, 8)
-        .toUpperCase()
+      const roomCode = makeRoomCode()
 
-      const { error } = await supabase.rpc('spriggo_create_room', {
-        p_room_code: roomCode,
-        p_game: game,
-      })
+      const { data: rpcData, error } = await supabase.rpc(
+        'spriggo_create_room',
+        {
+          p_room_code: roomCode,
+          p_game: game,
+        }
+      )
 
       if (error) throw error
 
-      const { data: roomData, error: roomError } = await supabase
-        .from('rooms')
-        .select('id, room_code, game, host_id, status')
-        .eq('room_code', roomCode)
-        .eq('host_id', userId)
-        .single()
+      const roomData = await resolveRoom(rpcData, roomCode)
 
-      if (roomError) {
+      if (!roomData) {
         throw new Error(
-          `Room was created, but could not be retrieved: ${roomError.message}`
+          'The room was created but could not be read back. Check the select policy on the rooms table.'
         )
       }
 
-      if (!roomData) {
-        throw new Error('The newly created room could not be found.')
-      }
-
-      await connectRoom(roomData as Room)
+      await connectRoom(roomData)
 
       notify('Room created. Share your code with your friends.')
     } catch (error) {
-      notify(
-        `Could not create room: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`
-      )
+      notify(`Could not create room: ${errorMessage(error)}`)
     } finally {
       setRoomLoading(false)
     }
@@ -780,8 +933,8 @@ export default function App() {
   async function joinRoom() {
     if (!supabase || !userId || roomLoading) return
 
-    if (!username) {
-      notify('Choose a username before joining a room.')
+    if (!requireUsername('join a room')) {
+      setShowJoin(false)
       return
     }
 
@@ -801,18 +954,12 @@ export default function App() {
 
       if (error) throw error
 
-      const roomId = extractRoomId(data)
-
-      if (!roomId) {
-        throw new Error(
-          `The join-room function returned an unexpected result: ${JSON.stringify(data)}`
-        )
-      }
-
-      const roomData = await loadRoomById(roomId)
+      const roomData = await resolveRoom(data, code)
 
       if (!roomData) {
-        throw new Error('Could not load the room.')
+        throw new Error(
+          `Could not load that room (the join function returned: ${JSON.stringify(data)}).`
+        )
       }
 
       await connectRoom(roomData)
@@ -820,11 +967,7 @@ export default function App() {
       setRoomInput('')
       notify('You joined the room.')
     } catch (error) {
-      notify(
-        `Could not join room: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`
-      )
+      notify(`Could not join room: ${errorMessage(error)}`)
     } finally {
       setRoomLoading(false)
     }
@@ -832,8 +975,9 @@ export default function App() {
 
   async function sendMessage() {
     const cleanMessage = chatDraft.trim()
+    const channel = channelRef.current
 
-    if (!cleanMessage || !channelRef.current || !userId) return
+    if (!cleanMessage || !channel || !userId) return
 
     const message: Message = {
       id: makeId(),
@@ -846,27 +990,33 @@ export default function App() {
     setMessages((current) => [...current, message].slice(-100))
     setChatDraft('')
 
-    const { error } = await channelRef.current.send({
+    // channel.send() resolves to 'ok' | 'timed out' | 'error'; it does not
+    // return an { error } object.
+    const result = await channel.send({
       type: 'broadcast',
       event: 'chat',
       payload: message,
     })
 
-    if (error) {
+    if (result !== 'ok') {
       notify('Your message could not be sent.')
     }
   }
 
   async function broadcastGameState(state: GameBroadcast) {
-    if (!channelRef.current) return
+    const channel = channelRef.current
 
-    const { error } = await channelRef.current.send({
+    if (!channel) return
+
+    gameStateRef.current = { ...gameStateRef.current, ...state }
+
+    const result = await channel.send({
       type: 'broadcast',
       event: 'game-state',
       payload: state,
     })
 
-    if (error) {
+    if (result !== 'ok') {
       notify('Could not synchronize the game with other players.')
     }
   }
@@ -874,18 +1024,17 @@ export default function App() {
   async function getPrivateGameSecret() {
     if (!supabase || !room) return ''
 
-    const { data, error } = await supabase.rpc(
-      'spriggo_get_my_game_secret',
-      { p_room_id: room.id }
-    )
+    const { data, error } = await supabase.rpc('spriggo_get_my_game_secret', {
+      p_room_id: room.id,
+    })
 
     if (error || !data) return ''
 
     if (typeof data === 'string') return data
 
-    const value = (
-      Array.isArray(data) ? data[0] : data
-    ) as Record<string, unknown> | null
+    const value = (Array.isArray(data) ? data[0] : data) as
+      | Record<string, unknown>
+      | null
 
     if (!value) return ''
 
@@ -943,15 +1092,17 @@ export default function App() {
 
       if (privateValue) {
         setPrivateSecret(privateValue)
-      } else if (room.game === 'draw' || room.game === 'identity') {
+      } else if (secret) {
         setPrivateSecret(secret)
       }
 
       let prompt = ''
+      let kind: PromptKind = 'TRUTH'
       let selectedPair: [string, string] | null = null
 
       if (room.game === 'truth') {
-        prompt = randomItem(TRUTHS)
+        kind = randomKind()
+        prompt = kind === 'TRUTH' ? randomItem(TRUTHS) : randomItem(DARES)
       } else if (room.game === 'draw') {
         prompt = 'The drawer has received a secret word.'
       } else if (room.game === 'rather') {
@@ -962,34 +1113,41 @@ export default function App() {
         prompt = 'Ask yes-or-no questions to discover the answer.'
       }
 
+      // The secret answer now lives on the server. Stop showing it in the
+      // input box.
+      setGameInput('')
       setGameStarted(true)
       setGamePrompt(prompt)
+      setPromptKind(kind)
       setGameChoice(selectedPair)
       setSelectedChoice('')
 
       await broadcastGameState({
         gameStarted: true,
         gamePrompt: prompt,
+        gameKind: kind,
         gameChoice: selectedPair,
       })
     } catch (error) {
-      notify(
-        `Could not start game: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`
-      )
+      notify(`Could not start game: ${errorMessage(error)}`)
     }
   }
 
-  async function nextPrompt() {
+  async function nextPrompt(kind?: PromptKind) {
     if (!room || !isHost) return
 
     if (room.game === 'truth') {
-      const prompt = randomItem(TRUTHS)
+      const chosen = kind ?? randomKind()
+      const prompt =
+        chosen === 'TRUTH' ? randomItem(TRUTHS) : randomItem(DARES)
+
       setGamePrompt(prompt)
+      setPromptKind(chosen)
+
       await broadcastGameState({
         gameStarted: true,
         gamePrompt: prompt,
+        gameKind: chosen,
       })
       return
     }
@@ -1022,26 +1180,26 @@ export default function App() {
 
       if (error) throw error
 
-      const result = data as
-        | { correct?: boolean; message?: string }
-        | boolean
+      const result = data as { correct?: boolean; message?: string } | boolean | null
 
-      if (
+      const correct =
         result === true ||
-        (typeof result === 'object' && result?.correct)
-      ) {
+        (typeof result === 'object' && result !== null && Boolean(result.correct))
+
+      if (correct) {
         notify('Correct guess!')
+
+        if (userId) {
+          void loadProfile(userId)
+          void loadLeaderboard()
+        }
       } else {
         notify('Not quite. Try again.')
       }
 
       setGameInput('')
     } catch (error) {
-      notify(
-        `Could not check guess: ${
-          error instanceof Error ? error.message : 'Unknown error'
-        }`
-      )
+      notify(`Could not check guess: ${errorMessage(error)}`)
     }
   }
 
@@ -1090,6 +1248,28 @@ export default function App() {
     }
   }
 
+  function flushSegments() {
+    if (drawTimerRef.current !== null) {
+      window.clearTimeout(drawTimerRef.current)
+      drawTimerRef.current = null
+    }
+
+    const channel = channelRef.current
+    const segments = pendingSegmentsRef.current
+
+    if (!channel || segments.length === 0) return
+
+    pendingSegmentsRef.current = []
+
+    const payload: DrawPayload = { uid: userId, segments }
+
+    void channel.send({
+      type: 'broadcast',
+      event: 'draw',
+      payload,
+    })
+  }
+
   function beginDrawing(event: PointerEvent<HTMLCanvasElement>) {
     if (!room || room.game !== 'draw' || !isHost) return
 
@@ -1100,11 +1280,30 @@ export default function App() {
 
     const position = pointerPosition(event)
 
-    ;(
-      canvas as HTMLCanvasElement & {
-        lastPoint?: { x: number; y: number }
-      }
-    ).lastPoint = position
+    lastPointRef.current = position
+
+    // A single tap should leave a dot.
+    drawLine(
+      position.x,
+      position.y,
+      position.x,
+      position.y,
+      canvasColor,
+      brush
+    )
+
+    pendingSegmentsRef.current.push({
+      px: position.x,
+      py: position.y,
+      x: position.x,
+      y: position.y,
+      color: canvasColor,
+      width: brush,
+    })
+
+    if (drawTimerRef.current === null) {
+      drawTimerRef.current = window.setTimeout(flushSegments, 50)
+    }
 
     setIsDrawing(true)
   }
@@ -1112,16 +1311,8 @@ export default function App() {
   function continueDrawing(event: PointerEvent<HTMLCanvasElement>) {
     if (!isDrawing || !room || !isHost) return
 
-    const canvas = canvasRef.current
-    if (!canvas) return
-
     const position = pointerPosition(event)
-
-    const drawable = canvas as HTMLCanvasElement & {
-      lastPoint?: { x: number; y: number }
-    }
-
-    const previous = drawable.lastPoint ?? position
+    const previous = lastPointRef.current ?? position
 
     drawLine(
       previous.x,
@@ -1132,43 +1323,32 @@ export default function App() {
       brush
     )
 
-    drawable.lastPoint = position
+    lastPointRef.current = position
 
-    void channelRef.current?.send({
-      type: 'broadcast',
-      event: 'draw',
-      payload: {
-        px: previous.x,
-        py: previous.y,
-        x: position.x,
-        y: position.y,
-        color: canvasColor,
-        width: brush,
-      },
+    pendingSegmentsRef.current.push({
+      px: previous.x,
+      py: previous.y,
+      x: position.x,
+      y: position.y,
+      color: canvasColor,
+      width: brush,
     })
+
+    if (drawTimerRef.current === null) {
+      drawTimerRef.current = window.setTimeout(flushSegments, 50)
+    }
   }
 
   function stopDrawing() {
     setIsDrawing(false)
-
-    const canvas = canvasRef.current as
-      | (HTMLCanvasElement & {
-          lastPoint?: { x: number; y: number }
-        })
-      | null
-
-    if (canvas) delete canvas.lastPoint
+    lastPointRef.current = null
+    flushSegments()
   }
 
   function clearCanvas() {
     if (!isHost) return
 
-    const canvas = canvasRef.current
-    const context = canvas?.getContext('2d')
-
-    if (canvas && context) {
-      context.clearRect(0, 0, canvas.width, canvas.height)
-    }
+    wipeCanvas()
 
     void channelRef.current?.send({
       type: 'broadcast',
@@ -1193,8 +1373,7 @@ export default function App() {
     notify('You left the room.')
   }
 
-  const gameName =
-    GAMES.find((game) => game.id === activeGame)?.name ?? 'Game'
+  const gameName = GAMES.find((game) => game.id === activeGame)?.name ?? 'Game'
 
   if (loading) {
     return (
@@ -1231,9 +1410,7 @@ export default function App() {
         <div className="topbar-right">
           <span className="online-indicator" />
           <span className="connection-label">ONLINE</span>
-          <span className="topbar-username">
-            {username || 'NEW PLAYER'}
-          </span>
+          <span className="topbar-username">{username || 'NEW PLAYER'}</span>
           <button
             className="icon-button"
             title="Leave room"
@@ -1248,10 +1425,7 @@ export default function App() {
       {notice && (
         <div className="notice">
           <span>{notice}</span>
-          <button
-            onClick={() => setNotice('')}
-            aria-label="Close notice"
-          >
+          <button onClick={() => setNotice('')} aria-label="Close notice">
             <X size={16} />
           </button>
         </div>
@@ -1347,9 +1521,7 @@ export default function App() {
                   THE PLAYLIST<span>.</span>
                 </h2>
               </div>
-              <div className="game-count">
-                05 EXPERIENCES / ONE PLATFORM
-              </div>
+              <div className="game-count">05 EXPERIENCES / ONE PLATFORM</div>
             </div>
 
             <div className="game-toolbar">
@@ -1364,9 +1536,7 @@ export default function App() {
                 ].map((item) => (
                   <button
                     key={item}
-                    className={
-                      category === item ? 'category-active' : ''
-                    }
+                    className={category === item ? 'category-active' : ''}
                     onClick={() => setCategory(item)}
                   >
                     {item.toUpperCase()}
@@ -1420,9 +1590,7 @@ export default function App() {
             </div>
 
             {filteredGames.length === 0 && (
-              <div className="empty-state">
-                NO GAMES MATCH YOUR SEARCH.
-              </div>
+              <div className="empty-state">NO GAMES MATCH YOUR SEARCH.</div>
             )}
           </section>
 
@@ -1451,9 +1619,10 @@ export default function App() {
                 <input
                   id="username"
                   value={usernameInput}
-                  onChange={(event) =>
-                    setUsernameInput(event.target.value)
-                  }
+                  onChange={(event) => setUsernameInput(event.target.value)}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') void saveUsername()
+                  }}
                   placeholder="Choose a username"
                   maxLength={18}
                 />
@@ -1523,9 +1692,7 @@ export default function App() {
                       <span className="leaderboard-rank">
                         {getRank(player.rp).name}
                       </span>
-                      <strong>
-                        {player.rp.toLocaleString()} RP
-                      </strong>
+                      <strong>{player.rp.toLocaleString()} RP</strong>
                     </div>
                   ))
                 )}
@@ -1547,9 +1714,7 @@ export default function App() {
             <button className="back-button" onClick={leaveRoom}>
               <ArrowLeft size={17} /> LEAVE ROOM
             </button>
-            <span>
-              SPRIGGO / MULTIPLAYER / {room.room_code}
-            </span>
+            <span>SPRIGGO / MULTIPLAYER / {room.room_code}</span>
           </div>
 
           <section className="room-header">
@@ -1559,7 +1724,8 @@ export default function App() {
                 MULTIPLAYER SESSION
               </div>
               <h1>
-                {gameName}<span>.</span>
+                {gameName}
+                <span>.</span>
               </h1>
               <p>YOUR ROOM. YOUR PEOPLE. YOUR RULES.</p>
             </div>
@@ -1594,14 +1760,13 @@ export default function App() {
 
                   {isHost && room.game === 'questions' && (
                     <div className="game-setup">
-                      <label className="field-label">
+                      <label className="field-label" htmlFor="secret-answer">
                         SECRET ANSWER
                       </label>
                       <input
+                        id="secret-answer"
                         value={gameInput}
-                        onChange={(event) =>
-                          setGameInput(event.target.value)
-                        }
+                        onChange={(event) => setGameInput(event.target.value)}
                         placeholder="Enter the secret object or person..."
                       />
                       <small>
@@ -1633,49 +1798,89 @@ export default function App() {
 
                   {room.game === 'truth' && (
                     <div className="prompt-game">
-                      <div className="prompt-label">
-                        THE QUESTION
-                      </div>
+                      <div className="prompt-label">{promptKind}</div>
                       <h2>{gamePrompt}</h2>
-                      <p>Take turns answering honestly.</p>
+                      <p>
+                        {promptKind === 'TRUTH'
+                          ? 'Answer honestly. No dodging.'
+                          : 'No backing out. Just do it.'}
+                      </p>
 
                       {isHost && (
-                        <button
-                          className="primary-button"
-                          onClick={() => void nextPrompt()}
-                        >
-                          NEXT QUESTION <ArrowRight size={17} />
-                        </button>
+                        <div className="hero-actions">
+                          <button
+                            className="primary-button"
+                            onClick={() => void nextPrompt('TRUTH')}
+                          >
+                            TRUTH <ArrowRight size={17} />
+                          </button>
+                          <button
+                            className="secondary-button"
+                            onClick={() => void nextPrompt('DARE')}
+                          >
+                            DARE <ArrowRight size={17} />
+                          </button>
+                        </div>
                       )}
                     </div>
                   )}
 
                   {room.game === 'questions' && (
                     <div className="prompt-game">
-                      <div className="prompt-label">
-                        TWENTY QUESTIONS
-                      </div>
-                      <h2>What is the secret answer?</h2>
+                      <div className="prompt-label">TWENTY QUESTIONS</div>
+                      <h2>
+                        {isHost
+                          ? `YOUR SECRET: ${privateSecret || '...'}`
+                          : 'What is the secret answer?'}
+                      </h2>
                       <p>
-                        Ask the host yes-or-no questions and narrow it down.
+                        {isHost
+                          ? 'Answer the yes-or-no questions in the room chat.'
+                          : 'Ask the host yes-or-no questions and narrow it down.'}
                       </p>
+
                       <div className="game-answer-row">
                         <input
-                          value={gameInput}
-                          onChange={(event) =>
-                            setGameInput(event.target.value)
-                          }
+                          value={chatDraft}
+                          onChange={(event) => setChatDraft(event.target.value)}
                           onKeyDown={(event) => {
                             if (event.key === 'Enter') {
                               void sendMessage()
                             }
                           }}
                           placeholder="Ask your question in the room chat..."
+                          maxLength={300}
                         />
-                        <button onClick={() => void sendMessage()}>
+                        <button
+                          onClick={() => void sendMessage()}
+                          aria-label="Send question"
+                        >
                           <Send size={17} />
                         </button>
                       </div>
+
+                      {!isHost && (
+                        <div className="game-answer-row">
+                          <input
+                            value={gameInput}
+                            onChange={(event) =>
+                              setGameInput(event.target.value)
+                            }
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') {
+                                void checkGuess()
+                              }
+                            }}
+                            placeholder="Think you know it? Make a guess..."
+                          />
+                          <button
+                            onClick={() => void checkGuess()}
+                            aria-label="Submit guess"
+                          >
+                            <Check size={17} />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1729,9 +1934,7 @@ export default function App() {
                             <button
                               key={color}
                               className={
-                                canvasColor === color
-                                  ? 'color-selected'
-                                  : ''
+                                canvasColor === color ? 'color-selected' : ''
                               }
                               style={{ background: color }}
                               onClick={() => setCanvasColor(color)}
@@ -1762,7 +1965,10 @@ export default function App() {
                             }}
                             placeholder="Guess the word..."
                           />
-                          <button onClick={() => void checkGuess()}>
+                          <button
+                            onClick={() => void checkGuess()}
+                            aria-label="Submit guess"
+                          >
                             <Send size={17} />
                           </button>
                         </div>
@@ -1772,9 +1978,7 @@ export default function App() {
 
                   {room.game === 'rather' && (
                     <div className="prompt-game">
-                      <div className="prompt-label">
-                        WOULD YOU RATHER?
-                      </div>
+                      <div className="prompt-label">WOULD YOU RATHER?</div>
 
                       {gameChoice ? (
                         <div className="rather-options">
@@ -1815,9 +2019,7 @@ export default function App() {
 
                   {room.game === 'identity' && (
                     <div className="prompt-game identity-game">
-                      <div className="prompt-label">
-                        SECRET IDENTITY
-                      </div>
+                      <div className="prompt-label">SECRET IDENTITY</div>
                       <div className="identity-symbol">
                         <EyeOff size={37} />
                       </div>
@@ -1873,9 +2075,7 @@ export default function App() {
                 ))}
 
                 {players.length === 0 && (
-                  <p className="empty-players">
-                    Waiting for players...
-                  </p>
+                  <p className="empty-players">Waiting for players...</p>
                 )}
               </section>
 
@@ -1911,16 +2111,11 @@ export default function App() {
                 >
                   <input
                     value={chatDraft}
-                    onChange={(event) =>
-                      setChatDraft(event.target.value)
-                    }
+                    onChange={(event) => setChatDraft(event.target.value)}
                     placeholder="Say something..."
                     maxLength={300}
                   />
-                  <button
-                    type="submit"
-                    disabled={!chatDraft.trim()}
-                  >
+                  <button type="submit" disabled={!chatDraft.trim()}>
                     <Send size={17} />
                   </button>
                 </form>
@@ -1931,10 +2126,7 @@ export default function App() {
       )}
 
       {showJoin && (
-        <div
-          className="modal-backdrop"
-          onClick={() => setShowJoin(false)}
-        >
+        <div className="modal-backdrop" onClick={() => setShowJoin(false)}>
           <div
             className="join-modal"
             onClick={(event) => event.stopPropagation()}
@@ -1957,8 +2149,11 @@ export default function App() {
             </h2>
             <p>Enter the room code shared by your friend.</p>
 
-            <label className="field-label">ROOM CODE</label>
+            <label className="field-label" htmlFor="room-code">
+              ROOM CODE
+            </label>
             <input
+              id="room-code"
               className="room-code-input"
               value={roomInput}
               onChange={(event) =>
