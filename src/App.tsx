@@ -200,7 +200,7 @@ const DARES = [
   'Give the group your best evil laugh.',
 ]
 
-const WOULD_YOU_RATHER = [
+const WOULD_YOU_RATHER: [string, string][] = [
   ['Read minds', 'Become invisible'],
   ['Travel to the past', 'Travel to the future'],
   ['Never use social media again', 'Never watch movies again'],
