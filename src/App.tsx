@@ -1,202 +1,71 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { CSSProperties, PointerEvent } from 'react'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
 import {
-  ArrowLeft, ArrowRight, Check, ChevronDown, Copy, Crown, DoorOpen,
-  Gamepad2, Link2, MessageCircle, Play, Plus, Send, Shield,
-  Sparkles, Users, X, Zap
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  ChevronDown,
+  Copy,
+  Crown,
+  DoorOpen,
+  Gamepad2,
+  Link2,
+  MessageCircle,
+  Play,
+  Plus,
+  Send,
+  Shield,
+  Sparkles,
+  Users,
+  X,
+  Zap,
+  LogOut,
+  Trophy,
+  RotateCcw,
+  Palette,
+  Eye,
+  EyeOff,
 } from 'lucide-react'
 
 type GameId = 'truth' | 'questions' | 'draw' | 'rather' | 'identity'
-type Game = {
-  id: GameId
-  name: string
-  category: string
-  description: string
-  players: string
-  color: string
-  tag: string
+
+type Player = {
+  id: string
+  username: string
+  rp: number
+  isHost?: boolean
+  online?: boolean
 }
-type Player = { id: string; name: string; isHost?: boolean }
-type Message = { id: string; name: string; text: string; time: string }
+
 type Room = {
   id: string
-  code: string
-  gameId: GameId
-  hostId: string
-  players: Player[]
-  started: boolean
-  messages: Message[]
-  data: Record<string, any>
+  room_code: string
+  game: GameId
+  host_id: string
+  status: string
 }
 
-const GAMES: Game[] = [
-  {
-    id: 'truth',
-    name: 'Truth or Dare',
-    category: 'Conversation',
-    description: 'Bold questions, ridiculous dares and stories you will remember.',
-    players: '2–12 players',
-    color: '#ff718b',
-    tag: 'BREAK THE ICE'
-  },
-  {
-    id: 'questions',
-    name: '20 Questions',
-    category: 'Conversation',
-    description: 'Ask clever yes-or-no questions and uncover the hidden answer.',
-    players: '2–8 players',
-    color: '#a58bff',
-    tag: 'THINK FAST'
-  },
-  {
-    id: 'draw',
-    name: 'Skribblo',
-    category: 'Creative',
-    description: 'Draw the mystery word. Your friends have to figure it out.',
-    players: '2–10 players',
-    color: '#52d6c4',
-    tag: 'DRAW & GUESS'
-  },
-  {
-    id: 'rather',
-    name: 'Would You Rather?',
-    category: 'Party',
-    description: 'Two impossible choices. Pick a side and defend your decision.',
-    players: '2–12 players',
-    color: '#ffbd62',
-    tag: 'PICK A SIDE'
-  },
-  {
-    id: 'identity',
-    name: 'Secret Identity',
-    category: 'Party',
-    description: 'Read the clues, find the impostor and vote before the reveal.',
-    players: '4–10 players',
-    color: '#9aabff',
-    tag: 'BLUFF & REVEAL'
-  }
-]
+type Message = {
+  id: string
+  user_id: string
+  username: string
+  message: string
+  created_at: string
+}
 
-const RANKS = [
-  { name: 'ROOKIE', min: 0, color: '#9299a5' },
-  { name: 'BRONZE', min: 100, color: '#b87948' },
-  { name: 'SILVER', min: 300, color: '#b9c5d3' },
-  { name: 'GOLD', min: 600, color: '#f5c542' },
-  { name: 'PLATINUM', min: 1000, color: '#42d7c5' },
-  { name: 'DIAMOND', min: 1600, color: '#56b7ff' },
-  { name: 'MASTER', min: 2500, color: '#a77bff' },
-  { name: 'GRANDMASTER', min: 4000, color: '#ff668d' },
-  { name: 'MYTHIC', min: 6500, color: '#ff405b' },
-  { name: 'UNEMPLOYED', min: 10000, color: '#f4d35e' }
-]
-
-const TRUTHS = [
-  'What is something you pretend not to care about but secretly do?',
-  'What is the most embarrassing thing in your search history?',
-  'What is one lie you have told that got out of control?',
-  'Who was your first fictional crush?',
-  'What is something people misunderstand about you?',
-  'What is the weirdest dream you can remember?',
-  'What is your biggest irrational fear?',
-  'What is one thing you would change about your past?',
-  'What is the funniest reason you have ever been in trouble?',
-  'What is a talent you wish you had?',
-  'What is the most awkward message you have sent?',
-  'What is something you have never admitted to your friends?',
-  'What is your most useless skill?',
-  'What is the strangest food combination you enjoy?',
-  'When was the last time you laughed uncontrollably?',
-  'What is one thing you would never post online?',
-  'What is the worst excuse you have ever used?',
-  'What is something you are secretly competitive about?',
-  'What is the most childish thing you still do?',
-  'What is one opinion you will defend forever?',
-  'What is your most awkward school memory?',
-  'What is something you wish people asked you about?',
-  'What is the funniest nickname you have ever had?',
-  'What is one thing you would do if nobody judged you?',
-  'What is the most ridiculous thing you believed as a child?'
-]
-
-const DARES = [
-  'Speak in a dramatic movie-trailer voice for one round.',
-  'Invent a five-second victory dance.',
-  'Describe your day using only three words.',
-  'Give everyone in the room a ridiculous nickname.',
-  'Try to make the group laugh in twenty seconds.',
-  'Talk like a news reporter until your next turn.',
-  'Create a slogan for the person on your left.',
-  'Sing the chorus of a song you know.',
-  'Do your best impression of a cartoon character.',
-  'Explain how to make a sandwich like a scientist.',
-  'Tell a story using exactly ten words.',
-  'Make up a new handshake with someone in the room.',
-  'Give a motivational speech about doing absolutely nothing.',
-  'Say the alphabet backwards as far as you can.',
-  'Describe your favourite film without naming it.',
-  'Invent a new holiday and explain its rules.',
-  'Speak in questions for the next two turns.',
-  'Make up a short rap about the room.',
-  'Try to pronounce a difficult word three times.',
-  'Give an acceptance speech for winning an imaginary award.',
-  'Describe an ordinary object as if it were priceless.',
-  'Make a sound effect for every player in the room.',
-  'Tell everyone your most dramatic fake news headline.',
-  'Create a ten-second advertisement for your shoe.',
-  'Say something nice about every player.'
-]
-
-const RATHER = [
-  ['Explore the deepest ocean', 'Explore outer space'],
-  ['Always be ten minutes early', 'Always be twenty minutes late'],
-  ['Give up music', 'Give up movies'],
-  ['Have a pause button for life', 'Have a rewind button for life'],
-  ['Travel anywhere for free', 'Eat anywhere for free'],
-  ['Read minds', 'See the future'],
-  ['Never use social media again', 'Never watch television again'],
-  ['Be famous but misunderstood', 'Be unknown but respected'],
-  ['Have unlimited books', 'Have unlimited games'],
-  ['Live by the beach', 'Live in the mountains'],
-  ['Always tell the truth', 'Always know when someone lies'],
-  ['Be able to fly', 'Be able to teleport'],
-  ['Have a photographic memory', 'Learn any skill instantly'],
-  ['Win every argument', 'Never have an argument'],
-  ['Have unlimited energy', 'Need only two hours of sleep'],
-  ['Be the funniest person in the room', 'Be the smartest person in the room'],
-  ['Give up your favourite food', 'Give up your favourite drink'],
-  ['Live without a phone', 'Live without a computer'],
-  ['Have a personal chef', 'Have a personal driver'],
-  ['Be able to speak every language', 'Be able to play every instrument'],
-  ['Always have perfect timing', 'Always have perfect luck'],
-  ['Know every secret', 'Have every question answered'],
-  ['Be stuck in a comedy film', 'Be stuck in an action film'],
-  ['Have a rewind button', 'Have a fast-forward button'],
-  ['Be brilliant at one thing', 'Be good at everything']
-]
-
-const DRAW_WORDS = [
-  'AIRPLANE', 'ASTRONAUT', 'BACKPACK', 'BASKETBALL', 'BEACH',
-  'BICYCLE', 'BIRTHDAY', 'BRIDGE', 'BURGER', 'BUTTERFLY',
-  'CAMERA', 'CAMPFIRE', 'CASTLE', 'CAT', 'CLOCK',
-  'CLOUD', 'COCONUT', 'COMPUTER', 'CROWN', 'DINOSAUR',
-  'DRAGON', 'ELEPHANT', 'FIREWORKS', 'FOOTBALL', 'GUITAR',
-  'HAMBURGER', 'HELICOPTER', 'ICE CREAM', 'ISLAND', 'JELLYFISH',
-  'KANGAROO', 'KEYBOARD', 'LADDER', 'LIGHTHOUSE', 'LION',
-  'MOUNTAIN', 'MUSHROOM', 'OCTOPUS', 'ORANGE', 'PALACE',
-  'PENGUIN', 'PIRATE', 'PIZZA', 'PLANET', 'RAINBOW',
-  'ROBOT', 'ROCKET', 'SANDWICH', 'SHARK', 'SKATEBOARD',
-  'SNOWMAN', 'SPIDER', 'SUNFLOWER', 'TELESCOPE', 'TIGER',
-  'TORNADO', 'TREASURE', 'TURTLE', 'UMBRELLA', 'VOLCANO'
-]
-
-const rand = (max: number) => Math.floor(Math.random() * max)
-const pick = <T,>(items: T[]) => items[rand(items.length)]
-const makeCode = () => Math.random().toString(36).slice(2, 8).toUpperCase()
-const cleanName = (value: string) =>
-  value.trim().replace(/[^\p{L}\p{N}_]/gu, '').slice(0, 16)
+type GameInfo = {
+  id: GameId
+  name: string
+  description: string
+  category: string
+  players: string
+  icon: typeof Gamepad2
+}
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL as string | undefined
+
 const supabaseKey = (
   import.meta.env.VITE_SUPABASE_ANON_KEY ||
   import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY
@@ -205,905 +74,1532 @@ const supabaseKey = (
 const supabase: SupabaseClient | null =
   supabaseUrl && supabaseKey
     ? createClient(supabaseUrl, supabaseKey, {
-        auth: { persistSession: true, autoRefreshToken: true }
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+        },
       })
     : null
 
-function getRank(points: number) {
-  return [...RANKS].reverse().find(rank => points >= rank.min) || RANKS[0]
+const GAMES: GameInfo[] = [
+  {
+    id: 'truth',
+    name: 'Truth or Dare',
+    description: 'Expose secrets. Take risks. Make memories.',
+    category: 'Social',
+    players: '2–12 players',
+    icon: Sparkles,
+  },
+  {
+    id: 'questions',
+    name: '20 Questions',
+    description: 'Think of something. Let everyone figure it out.',
+    category: 'Thinking',
+    players: '2–10 players',
+    icon: Eye,
+  },
+  {
+    id: 'draw',
+    name: 'Skribblo',
+    description: 'Draw the word. Race against the guesses.',
+    category: 'Creative',
+    players: '2–12 players',
+    icon: Palette,
+  },
+  {
+    id: 'rather',
+    name: 'Would You Rather?',
+    description: 'Impossible choices. Unexpected opinions.',
+    category: 'Conversation',
+    players: '2–12 players',
+    icon: Zap,
+  },
+  {
+    id: 'identity',
+    name: 'Secret Identity',
+    description: 'Discover who you are before time runs out.',
+    category: 'Mystery',
+    players: '3–12 players',
+    icon: Shield,
+  },
+]
+
+const TRUTHS = [
+  'What is the most embarrassing thing you have ever done?',
+  'What is one secret you have never told this group?',
+  'Who was your first crush?',
+  'What is the biggest lie you have ever told?',
+  'What is something you pretend to like?',
+  'What is your most irrational fear?',
+  'What is the weirdest dream you remember?',
+  'Have you ever blamed someone for something you did?',
+  'What is the most childish thing you still do?',
+  'What is something you wish people knew about you?',
+  'What is your biggest regret?',
+  'What is the strangest thing in your search history?',
+  'Have you ever had a crush on a friend?',
+  'What is the worst excuse you have ever used?',
+  'What is one thing you would change about yourself?',
+  'What is the most awkward message you have sent?',
+  'When did you last pretend to understand something?',
+  'What is your biggest unpopular opinion?',
+  'What is something you are secretly proud of?',
+  'What is the funniest misunderstanding you have had?',
+  'What is the most ridiculous thing you have argued about?',
+  'What is one thing you would never admit in public?',
+  'Who in this room knows you best?',
+  'What is your most embarrassing school memory?',
+  'What is something you have never tried but want to?',
+  'What is the worst gift you have received?',
+  'What is one habit you wish you could stop?',
+  'Have you ever sent a message to the wrong person?',
+  'What is the most spontaneous thing you have done?',
+  'What is one thing you are afraid to fail at?',
+  'What is the funniest thing you believed as a child?',
+  'What is your most useless talent?',
+  'What is something you would do if nobody judged you?',
+  'What is the last thing you searched online?',
+  'What is one thing you envy about someone else?',
+]
+
+const DARES = [
+  'Speak in an accent for the next two rounds.',
+  'Do your best impression of someone in the group.',
+  'Sing the chorus of a song.',
+  'Let the group choose your next profile status.',
+  'Give everyone in the room a compliment.',
+  'Tell a joke without laughing.',
+  'Dance without music for twenty seconds.',
+  'Describe your day using only three words.',
+  'Act like a news presenter for one minute.',
+  'Say the alphabet backwards as far as you can.',
+  'Make up a short rap about the group.',
+  'Talk like a robot for the next three minutes.',
+  'Do your best celebrity impression.',
+  'Tell a dramatic story about an ordinary object.',
+  'Try to make everyone laugh in thirty seconds.',
+  'Speak without using the letter E for one round.',
+  'Describe your favourite movie badly.',
+  'Make a funny face and hold it for ten seconds.',
+  'Pretend to be a teacher taking attendance.',
+  'Invent a new word and explain its meaning.',
+  'Give yourself a ridiculous nickname.',
+  'Narrate everything you do for one minute.',
+  'Do an imaginary runway walk.',
+  'Create a slogan for the person next to you.',
+  'Explain how to make a sandwich like a scientist.',
+  'Try to rhyme every sentence for one minute.',
+  'Act out an animal without naming it.',
+  'Give a motivational speech about a pencil.',
+  'Describe your dream holiday dramatically.',
+  'Pretend you are hosting a cooking show.',
+  'Make a short advertisement for your shoes.',
+  'Tell a story using five random words.',
+  'Speak in questions for the next minute.',
+  'Create a handshake with another player.',
+  'Give the group your best evil laugh.',
+]
+
+const WOULD_YOU_RATHER = [
+  ['Read minds', 'Become invisible'],
+  ['Travel to the past', 'Travel to the future'],
+  ['Never use social media again', 'Never watch movies again'],
+  ['Be extremely intelligent', 'Be extremely lucky'],
+  ['Live without music', 'Live without movies'],
+  ['Always tell the truth', 'Always know when someone lies'],
+  ['Explore space', 'Explore the deepest ocean'],
+  ['Have unlimited money', 'Have unlimited time'],
+  ['Be famous worldwide', 'Be respected by everyone you know'],
+  ['Never sleep', 'Never get tired'],
+  ['Speak every language', 'Play every instrument'],
+  ['Be able to fly', 'Breathe underwater'],
+  ['Win every argument', 'Never have an argument'],
+  ['Live in a mansion', 'Travel the world forever'],
+  ['Know your future', 'Change your past'],
+  ['Have perfect memory', 'Learn anything instantly'],
+  ['Be the funniest person alive', 'Be the smartest person alive'],
+  ['Lose your phone for a month', 'Lose your internet for a month'],
+  ['Always be early', 'Never wait in a queue'],
+  ['Have one close friend', 'Have a hundred casual friends'],
+  ['Be a famous musician', 'Be a famous athlete'],
+  ['Never lie again', 'Never hear another lie'],
+  ['Control the weather', 'Control gravity'],
+  ['Have unlimited books', 'Have unlimited games'],
+  ['Be able to teleport', 'Be able to pause time'],
+  ['Have a private island', 'Own a luxury spaceship'],
+  ['Always win games', 'Always understand people'],
+  ['Never feel embarrassment', 'Never feel fear'],
+  ['Live near the ocean', 'Live in the mountains'],
+  ['Be remembered forever', 'Live peacefully without fame'],
+]
+
+const DRAW_WORDS = [
+  'Airplane', 'Volcano', 'Castle', 'Astronaut', 'Waterfall',
+  'Dragon', 'Football', 'Ice cream', 'Helicopter', 'Elephant',
+  'Rainbow', 'Spaceship', 'Crown', 'Pizza', 'Robot',
+  'Guitar', 'Mountain', 'Telescope', 'Dinosaur', 'Submarine',
+  'Treasure', 'Lighthouse', 'Rocket', 'Penguin', 'Bridge',
+  'Fireworks', 'Sandcastle', 'Jellyfish', 'Skateboard', 'Compass',
+  'Crocodile', 'Roller coaster', 'Camera', 'Parachute', 'Tornado',
+  'Pyramid', 'Octopus', 'Microscope', 'Train', 'Snowman',
+  'Satellite', 'Backpack', 'Mermaid', 'Sword', 'Umbrella',
+  'Kangaroo', 'Bicycle', 'Sunflower', 'Clock', 'Diamond',
+  'Cactus', 'Spacesuit', 'Canoe', 'Caterpillar', 'Windmill',
+  'Ferris wheel', 'Dragonfly', 'Binoculars', 'Hammock', 'Saxophone',
+]
+
+const RANKS = [
+  { name: 'Rookie', min: 0 },
+  { name: 'Contender', min: 100 },
+  { name: 'Challenger', min: 250 },
+  { name: 'Elite', min: 500 },
+  { name: 'Master', min: 900 },
+  { name: 'Grandmaster', min: 1400 },
+  { name: 'Legend', min: 2200 },
+  { name: 'Mythic', min: 3500 },
+  { name: 'Unemployed', min: 5000 },
+]
+
+function getRank(rp: number) {
+  return [...RANKS].reverse().find((rank) => rp >= rank.min) ?? RANKS[0]
+}
+
+function randomItem<T>(items: T[]): T {
+  return items[Math.floor(Math.random() * items.length)]
+}
+
+function makeId() {
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 9)}`
 }
 
 export default function App() {
   const [userId, setUserId] = useState('')
-  const [username, setUsername] = useState(localStorage.getItem('spriggo_name') || '')
-  const [nameDraft, setNameDraft] = useState('')
-  const [showName, setShowName] = useState(!localStorage.getItem('spriggo_name'))
+  const [username, setUsername] = useState('')
+  const [usernameInput, setUsernameInput] = useState('')
   const [rankXp, setRankXp] = useState(0)
-  const [leaderboard, setLeaderboard] = useState<any[]>([])
-  const [activeGame, setActiveGame] = useState<Game | null>(null)
+  const [leaderboard, setLeaderboard] = useState<Player[]>([])
+  const [activeGame, setActiveGame] = useState<GameId>('truth')
   const [room, setRoom] = useState<Room | null>(null)
   const [roomInput, setRoomInput] = useState('')
   const [showJoin, setShowJoin] = useState(false)
   const [category, setCategory] = useState('All')
   const [search, setSearch] = useState('')
   const [chatDraft, setChatDraft] = useState('')
-  const [gameInput, setGameInput] = useState('')
+  const [messages, setMessages] = useState<Message[]>([])
+  const [players, setPlayers] = useState<Player[]>([])
   const [notice, setNotice] = useState('')
-  const [loading, setLoading] = useState(false)
-  const [rankCelebration, setRankCelebration] = useState(false)
-  const [privateSecret, setPrivateSecret] = useState<any>(null)
-  const [myVote, setMyVote] = useState('')
-  const [canvasColor, setCanvasColor] = useState('#29243d')
+  const [loading, setLoading] = useState(true)
+  const [roomLoading, setRoomLoading] = useState(false)
+  const [gamePrompt, setGamePrompt] = useState('')
+  const [gameInput, setGameInput] = useState('')
+  const [gameStarted, setGameStarted] = useState(false)
+  const [gameChoice, setGameChoice] = useState<[string, string] | null>(null)
+  const [selectedChoice, setSelectedChoice] = useState('')
+  const [privateSecret, setPrivateSecret] = useState('')
+  const [isDrawing, setIsDrawing] = useState(false)
+  const [canvasColor, setCanvasColor] = useState('#ffffff')
   const [brush, setBrush] = useState(5)
+  const [rankCelebration, setRankCelebration] = useState(false)
 
-  const channelRef = useRef<any>(null)
-  const roomRef = useRef<Room | null>(null)
+  const channelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null)
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
-  const drawingRef = useRef(false)
-  const remotePointRef = useRef<{ x: number; y: number } | null>(null)
-
-  const currentRank = getRank(rankXp)
-  const nextRank = RANKS.find(rank => rank.min > rankXp)
-  const rankProgress = nextRank
-    ? Math.min(100, ((rankXp - currentRank.min) / (nextRank.min - currentRank.min)) * 100)
-    : 100
-
-  const filteredGames = useMemo(() => GAMES.filter(game => {
-    const matchesCategory = category === 'All' || game.category === category
-    const matchesSearch = `${game.name} ${game.description}`
-      .toLowerCase().includes(search.toLowerCase())
-    return matchesCategory && matchesSearch
-  }), [category, search])
+  const chatEndRef = useRef<HTMLDivElement | null>(null)
+  const cancelledRef = useRef(false)
 
   const notify = useCallback((message: string) => {
     setNotice(message)
-    window.setTimeout(() => setNotice(''), 3000)
-  }, [])
-
-  const publish = useCallback((next: Room) => {
-    roomRef.current = next
-    setRoom(next)
-    channelRef.current?.send({
-      type: 'broadcast',
-      event: 'room-state',
-      payload: { room: next }
-    })
+    window.setTimeout(() => setNotice(''), 3500)
   }, [])
 
   const loadProfile = useCallback(async (id: string) => {
     if (!supabase) return
-    const { data } = await supabase
+
+    const { data, error } = await supabase
       .from('profiles')
-      .select('rp, username')
+      .select('id, username, rp')
       .eq('id', id)
       .maybeSingle()
 
-    if (data) {
-      setRankXp(Number(data.rp || 0))
-      if (!localStorage.getItem('spriggo_name') && data.username) {
-        setUsername(data.username)
-      }
+    if (error) {
+      notify('Could not load your player profile.')
+      return
     }
 
-    const { data: leaders } = await supabase
-      .from('leaderboard')
-      .select('player_id, rp')
-      .order('rp', { ascending: false })
-      .limit(50)
+    if (data) {
+      setUsername(data.username ?? '')
+      setUsernameInput(data.username ?? '')
+      setRankXp(data.rp ?? 0)
+    }
+  }, [notify])
 
-    if (leaders) setLeaderboard(leaders)
+  const loadLeaderboard = useCallback(async () => {
+    if (!supabase) return
+
+    const { data, error } = await supabase
+      .from('profiles')
+      .select('id, username, rp')
+      .order('rp', { ascending: false })
+      .limit(10)
+
+    if (error || !data) return
+
+    setLeaderboard(
+      data.map((item) => ({
+        id: item.id,
+        username: item.username ?? 'Player',
+        rp: item.rp ?? 0,
+      }))
+    )
   }, [])
 
   useEffect(() => {
     let cancelled = false
+    cancelledRef.current = false
 
     async function initialise() {
-      if (!supabase) return
+      if (!supabase) {
+        notify('Supabase configuration is missing. Check your Cloudflare environment variables.')
+        setLoading(false)
+        return
+      }
 
-      const { data: sessionData } = await supabase.auth.getSession()
-      let user = sessionData.session?.user
+      const { data: sessionData, error: sessionError } =
+        await supabase.auth.getSession()
+
+      if (sessionError) {
+        notify('Could not connect to Spriggo. Please refresh.')
+        setLoading(false)
+        return
+      }
+
+      let user = sessionData.session?.user ?? null
 
       if (!user) {
         const { data, error } = await supabase.auth.signInAnonymously()
-        if (error) {
+
+        if (error || !data.user) {
           notify('Could not connect to Spriggo. Please refresh and try again.')
+          setLoading(false)
           return
         }
-        user={user ?? undefined}
+
+        user = data.user
       }
 
-      if (!user || cancelled) return
+      if (cancelled) return
+
       setUserId(user.id)
       await loadProfile(user.id)
+      await loadLeaderboard()
+
+      if (!cancelled) setLoading(false)
     }
 
-    initialise()
+    void initialise()
 
     return () => {
       cancelled = true
-      channelRef.current?.unsubscribe()
+      cancelledRef.current = true
+      if (channelRef.current) {
+        void channelRef.current.unsubscribe()
+        channelRef.current = null
+      }
     }
-  }, [loadProfile, notify])
+  }, [loadProfile, loadLeaderboard, notify])
 
   useEffect(() => {
-    roomRef.current = room
-  }, [room])
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages])
 
-  const saveName = () => {
-    const value = cleanName(nameDraft)
-    if (value.length < 3) {
-      notify('Your name needs at least 3 characters.')
+  const isHost = Boolean(room && room.host_id === userId)
+
+  const currentRank = getRank(rankXp)
+  const nextRank = RANKS.find((rank) => rank.min > rankXp)
+  const rankProgress = nextRank
+    ? Math.min(100, ((rankXp - currentRank.min) / (nextRank.min - currentRank.min)) * 100)
+    : 100
+
+  const filteredGames = useMemo(() => {
+    return GAMES.filter((game) => {
+      const matchesCategory = category === 'All' || game.category === category
+      const matchesSearch =
+        game.name.toLowerCase().includes(search.toLowerCase()) ||
+        game.description.toLowerCase().includes(search.toLowerCase())
+
+      return matchesCategory && matchesSearch
+    })
+  }, [category, search])
+
+  async function saveUsername() {
+    if (!supabase || !userId) return
+
+    const clean = usernameInput.trim().replace(/\s+/g, ' ').slice(0, 18)
+
+    if (clean.length < 3) {
+      notify('Your username must have at least 3 characters.')
       return
     }
 
-    localStorage.setItem('spriggo_name', value)
-    setUsername(value)
-    setShowName(false)
-    setNameDraft('')
+    const { error } = await supabase
+      .from('profiles')
+      .upsert({ id: userId, username: clean }, { onConflict: 'id' })
+
+    if (error) {
+      notify(error.code === '23505' ? 'That username is already taken.' : error.message)
+      return
+    }
+
+    setUsername(clean)
+    notify('Username saved.')
   }
 
-  const closeRoom = () => {
-    channelRef.current?.unsubscribe()
-    channelRef.current = null
-    roomRef.current = null
+  function disconnectRoom() {
+    if (channelRef.current) {
+      void channelRef.current.unsubscribe()
+      channelRef.current = null
+    }
+
     setRoom(null)
-    setActiveGame(null)
-    setPrivateSecret(null)
-    setMyVote('')
+    setPlayers([])
+    setMessages([])
+    setGameStarted(false)
+    setGamePrompt('')
     setGameInput('')
+    setPrivateSecret('')
+    setGameChoice(null)
+    setSelectedChoice('')
   }
 
-  const connectRoom = async (roomId: string, code: string, game: Game, hostId: string) => {
-    if (!supabase || !userId) {
-      notify('Connecting to Spriggo. Try again in a moment.')
-      return
+  async function connectRoom(nextRoom: Room) {
+    if (!supabase) return
+
+    if (channelRef.current) {
+      await channelRef.current.unsubscribe()
+      channelRef.current = null
     }
 
-    channelRef.current?.unsubscribe()
+    setRoom(nextRoom)
+    setActiveGame(nextRoom.game)
 
-    const isHost = hostId === userId
-    const initialRoom: Room = {
-      id: roomId,
-      code,
-      gameId: game.id,
-      hostId,
-      players: [{ id: userId, name: username, isHost }],
-      started: false,
-      messages: [],
-      data: {}
-    }
-
-    setRoom(initialRoom)
-    roomRef.current = initialRoom
-    setActiveGame(game)
-
-    const channel = supabase.channel(`spriggo-room-${roomId}`, {
+    const channel = supabase.channel(`spriggo-room-${nextRoom.id}`, {
       config: {
         presence: { key: userId },
-        broadcast: { self: false }
-      }
+        broadcast: { self: true },
+      },
     })
 
-    channel.on('broadcast', { event: 'room-state' }, ({ payload }: any) => {
-      if (payload?.room) {
-        const incoming = payload.room as Room
-        setRoom(old => old ? { ...old, ...incoming } : incoming)
-        roomRef.current = incoming
-      }
-    })
+    channel
+      .on('presence', { event: 'sync' }, () => {
+        const state = channel.presenceState()
+        const onlinePlayers: Player[] = []
 
-    channel.on('broadcast', { event: 'request-state' }, () => {
-      const latest = roomRef.current
-      if (isHost && latest) {
-        channel.send({
-          type: 'broadcast',
-          event: 'room-state',
-          payload: { room: latest }
+        Object.entries(state).forEach(([id, entries]) => {
+          const entry = entries[0] as {
+            username?: string
+            rp?: number
+            isHost?: boolean
+          } | undefined
+
+          if (entry) {
+            onlinePlayers.push({
+              id,
+              username: entry.username ?? 'Player',
+              rp: entry.rp ?? 0,
+              isHost: entry.isHost ?? id === nextRoom.host_id,
+              online: true,
+            })
+          }
         })
-      }
-    })
 
-    channel.on('broadcast', { event: 'draw-start' }, ({ payload }: any) => {
-      const context = canvasRef.current?.getContext('2d')
-      if (!context || !payload) return
-      context.beginPath()
-      context.moveTo(payload.x, payload.y)
-      context.strokeStyle = payload.color
-      context.lineWidth = payload.brush
-      context.lineCap = 'round'
-      remotePointRef.current = { x: payload.x, y: payload.y }
-    })
+        setPlayers(onlinePlayers)
+      })
+      .on('broadcast', { event: 'chat' }, ({ payload }) => {
+        const message = payload as Message
+        setMessages((current) => {
+          if (current.some((item) => item.id === message.id)) return current
+          return [...current, message].slice(-100)
+        })
+      })
+      .on('broadcast', { event: 'game-state' }, ({ payload }) => {
+        const state = payload as {
+          gameStarted?: boolean
+          gamePrompt?: string
+          gameChoice?: [string, string] | null
+        }
 
-    channel.on('broadcast', { event: 'draw' }, ({ payload }: any) => {
-      const context = canvasRef.current?.getContext('2d')
-      if (!context || !payload) return
-      const previous = remotePointRef.current
-      context.beginPath()
-      context.moveTo(previous?.x ?? payload.x, previous?.y ?? payload.y)
-      context.lineTo(payload.x, payload.y)
-      context.strokeStyle = payload.color
-      context.lineWidth = payload.brush
-      context.lineCap = 'round'
-      context.stroke()
-      remotePointRef.current = { x: payload.x, y: payload.y }
-    })
+        if (typeof state.gameStarted === 'boolean') {
+          setGameStarted(state.gameStarted)
+        }
+        if (typeof state.gamePrompt === 'string') {
+          setGamePrompt(state.gamePrompt)
+        }
+        if (state.gameChoice !== undefined) {
+          setGameChoice(state.gameChoice)
+        }
+      })
+      .on('broadcast', { event: 'draw' }, ({ payload }) => {
+        const stroke = payload as {
+          x: number
+          y: number
+          px: number
+          py: number
+          color: string
+          width: number
+        }
 
-    channel.on('broadcast', { event: 'draw-end' }, () => {
-      remotePointRef.current = null
-    })
-
-    channel.on('broadcast', { event: 'draw-clear' }, () => {
-      const context = canvasRef.current?.getContext('2d')
-      if (context && canvasRef.current) {
-        context.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
-      }
-      remotePointRef.current = null
-    })
-
-    channel.on('presence', { event: 'sync' }, () => {
-      const peers = Object.values(channel.presenceState()).flat() as any[]
-      const players: Player[] = peers.map(peer => ({
-        id: peer.id,
-        name: peer.name || 'Player',
-        isHost: peer.id === hostId
-      }))
-
-      setRoom(old => old ? { ...old, players } : old)
-    })
-
-    channel.subscribe(async (status: string) => {
-      if (status === 'SUBSCRIBED') {
-        await channel.track({ id: userId, name: username })
-        if (!isHost) {
-          channel.send({
-            type: 'broadcast',
-            event: 'request-state',
-            payload: { id: userId }
+        drawLine(stroke.px, stroke.py, stroke.x, stroke.y, stroke.color, stroke.width)
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await channel.track({
+            username: username || 'Player',
+            rp: rankXp,
+            isHost: nextRoom.host_id === userId,
           })
         }
-      }
-    })
+      })
 
     channelRef.current = channel
   }
 
-  const createRoom = async (game: Game) => {
-    if (!supabase || !userId) {
-      notify('Spriggo is still connecting. Try again in a moment.')
+  async function createRoom(game: GameId) {
+    if (!supabase || !userId) return
+
+    if (!username) {
+      notify('Choose a username before creating a room.')
       return
     }
 
-    setLoading(true)
-    try {
-      let code = makeCode()
-      let result = await supabase.rpc('spriggo_create_room', {
-        p_room_code: code,
-        p_game: game.id
-      })
+    setRoomLoading(true)
 
-      if (result.error) {
-        notify(result.error.message)
-        return
-      }
+    const { data, error } = await supabase.rpc('spriggo_create_room', {
+      p_game: game,
+    })
 
-      const roomId = result.data as string
-      const { data: roomData, error } = await supabase
-        .from('rooms')
-        .select('id, room_code, game, host_id')
-        .eq('id', roomId)
-        .single()
-
-      if (error || !roomData) {
-        notify('Room created, but its details could not be loaded.')
-        return
-      }
-
-      await connectRoom(
-        roomData.id,
-        roomData.room_code,
-        game,
-        roomData.host_id || userId
-      )
-      setShowJoin(false)
-    } finally {
-      setLoading(false)
+    if (error) {
+      notify(`Could not create room: ${error.message}`)
+      setRoomLoading(false)
+      return
     }
+
+    const result = (Array.isArray(data) ? data[0] : data) as
+      | { room_id?: string; id?: string; room_code?: string }
+      | null
+
+    const roomId = result?.room_id ?? result?.id
+
+    if (!roomId) {
+      notify('Room creation returned no room ID.')
+      setRoomLoading(false)
+      return
+    }
+
+    const { data: roomData, error: roomError } = await supabase
+      .from('rooms')
+      .select('*')
+      .eq('id', roomId)
+      .single()
+
+    if (roomError || !roomData) {
+      notify('Room was created, but could not be loaded.')
+      setRoomLoading(false)
+      return
+    }
+
+    await connectRoom(roomData as Room)
+    setRoomLoading(false)
   }
 
-  const joinRoom = async () => {
-    if (!supabase || !userId) {
-      notify('Spriggo is still connecting. Try again in a moment.')
+  async function joinRoom() {
+    if (!supabase || !userId) return
+
+    if (!username) {
+      notify('Choose a username before joining a room.')
       return
     }
 
     const code = roomInput.trim().toUpperCase()
-    if (code.length !== 6) {
-      notify('Enter the six-character room code.')
+
+    if (!code) {
+      notify('Enter a room code.')
       return
     }
 
-    setLoading(true)
-    try {
-      const { data: roomId, error } = await supabase.rpc('spriggo_join_room', {
-        p_room_code: code
-      })
+    setRoomLoading(true)
 
-      if (error || !roomId) {
-        notify(error?.message || 'Room not found or no longer accepting players.')
-        return
-      }
+    const { data, error } = await supabase.rpc('spriggo_join_room', {
+      p_room_code: code,
+    })
 
-      const { data: roomData, error: roomError } = await supabase
-        .from('rooms')
-        .select('id, room_code, game, host_id')
-        .eq('id', roomId)
-        .single()
-
-      if (roomError || !roomData) {
-        notify('Could not load that room.')
-        return
-      }
-
-      const game = GAMES.find(item => item.id === roomData.game)
-      if (!game) {
-        notify('That room uses an unsupported game.')
-        return
-      }
-
-      await connectRoom(roomData.id, roomData.room_code, game, roomData.host_id)
-      setShowJoin(false)
-      setRoomInput('')
-    } finally {
-      setLoading(false)
+    if (error) {
+      notify(`Could not join room: ${error.message}`)
+      setRoomLoading(false)
+      return
     }
+
+    const result = (Array.isArray(data) ? data[0] : data) as
+      | { room_id?: string; id?: string }
+      | null
+
+    const roomId = result?.room_id ?? result?.id
+
+    if (!roomId) {
+      notify('The room could not be found.')
+      setRoomLoading(false)
+      return
+    }
+
+    const { data: roomData, error: roomError } = await supabase
+      .from('rooms')
+      .select('*')
+      .eq('id', roomId)
+      .single()
+
+    if (roomError || !roomData) {
+      notify('Could not load the room.')
+      setRoomLoading(false)
+      return
+    }
+
+    await connectRoom(roomData as Room)
+    setShowJoin(false)
+    setRoomInput('')
+    setRoomLoading(false)
   }
 
-  const startGame = async () => {
-    if (!supabase || !room || room.hostId !== userId) return
+  async function sendMessage() {
+    if (!chatDraft.trim() || !channelRef.current) return
 
-    let secret: string | null = null
-    if (room.gameId === 'questions' || room.gameId === 'draw') {
+    const message: Message = {
+      id: makeId(),
+      user_id: userId,
+      username: username || 'Player',
+      message: chatDraft.trim().slice(0, 300),
+      created_at: new Date().toISOString(),
+    }
+
+    setMessages((current) => [...current, message].slice(-100))
+    setChatDraft('')
+
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'chat',
+      payload: message,
+    })
+  }
+
+  async function broadcastGameState(
+    state: {
+      gameStarted?: boolean
+      gamePrompt?: string
+      gameChoice?: [string, string] | null
+    }
+  ) {
+    if (!channelRef.current) return
+
+    await channelRef.current.send({
+      type: 'broadcast',
+      event: 'game-state',
+      payload: state,
+    })
+  }
+
+  async function startGame() {
+    if (!supabase || !room || !isHost) return
+
+    if (players.length < 2) {
+      notify('At least two players must be online.')
+      return
+    }
+
+    let secret = ''
+
+    if (room.game === 'questions') {
       secret = gameInput.trim()
       if (!secret) {
-        notify(room.gameId === 'questions'
-          ? 'Enter the secret answer before starting.'
-          : 'Enter the drawing word before starting.')
+        notify('Enter the secret answer before starting.')
         return
       }
     }
 
-    setLoading(true)
+    if (room.game === 'draw') {
+      secret = randomItem(DRAW_WORDS)
+    }
+
     const { error } = await supabase.rpc('spriggo_start_game', {
       p_room_id: room.id,
-      p_secret: secret
+      p_secret_answer: secret || null,
     })
-    setLoading(false)
 
     if (error) {
-      notify(error.message)
+      notify(`Could not start game: ${error.message}`)
       return
     }
-
-    const next = { ...room, started: true, data: { ...room.data, phase: 'playing' } }
-    publish(next)
 
     const { data: secretData } = await supabase.rpc('spriggo_get_my_game_secret', {
-      p_room_id: room.id
+      p_room_id: room.id,
     })
-    setPrivateSecret(secretData || null)
-    setGameInput('')
-  }
 
-  const sendMessage = () => {
-    if (!room || !chatDraft.trim()) return
-    const message: Message = {
-      id: crypto.randomUUID(),
-      name: username,
-      text: chatDraft.trim().slice(0, 240),
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    if (secretData) {
+      const value = secretData as Record<string, unknown>
+      const privateValue =
+        (value.secret_answer as string) ??
+        (value.secret as string) ??
+        (value.word as string) ??
+        ''
+
+      if (typeof privateValue === 'string') {
+        setPrivateSecret(privateValue)
+      }
     }
-    publish({
-      ...room,
-      messages: [...room.messages.slice(-39), message]
+
+    setGameStarted(true)
+
+    let prompt = ''
+
+    if (room.game === 'truth') {
+      prompt = randomItem(TRUTHS)
+    } else if (room.game === 'draw') {
+      prompt = 'The drawer has received a secret word.'
+    } else if (room.game === 'rather') {
+      const pair = randomItem(WOULD_YOU_RATHER)
+      setGameChoice(pair)
+    } else if (room.game === 'identity') {
+      prompt = 'Your secret identity is ready. Keep it hidden.'
+    } else {
+      prompt = 'Ask yes-or-no questions to discover the answer.'
+    }
+
+    setGamePrompt(prompt)
+
+    await broadcastGameState({
+      gameStarted: true,
+      gamePrompt: prompt,
+      gameChoice: room.game === 'rather' ? gameChoice : null,
     })
-    setChatDraft('')
   }
 
-  const updateGame = (patch: Record<string, any>) => {
-    if (!room || room.hostId !== userId) return
-    publish({ ...room, data: { ...room.data, ...patch } })
+  async function nextPrompt() {
+    if (!room || !isHost) return
+
+    let prompt = ''
+
+    if (room.game === 'truth') {
+      prompt = randomItem(TRUTHS)
+    } else if (room.game === 'rather') {
+      const pair = randomItem(WOULD_YOU_RATHER)
+      setGameChoice(pair)
+      await broadcastGameState({ gameStarted: true, gameChoice: pair })
+      return
+    } else if (room.game === 'draw') {
+      prompt = 'Start a new drawing round.'
+    }
+
+    setGamePrompt(prompt)
+    await broadcastGameState({ gameStarted: true, gamePrompt: prompt })
   }
 
-  const checkGuess = async () => {
+  async function checkGuess() {
     if (!supabase || !room || !gameInput.trim()) return
+
     const { data, error } = await supabase.rpc('spriggo_check_guess', {
       p_room_id: room.id,
-      p_guess: gameInput.trim()
+      p_guess: gameInput.trim(),
     })
 
     if (error) {
-      notify(error.message)
+      notify(`Could not check guess: ${error.message}`)
       return
     }
 
-    if (data === true) {
-      notify('Correct answer!')
-      publish({ ...room, data: { ...room.data, phase: 'solved' } })
+    const result = data as { correct?: boolean; message?: string } | boolean
+
+    if (result === true || (typeof result === 'object' && result?.correct)) {
+      notify('Correct guess!')
     } else {
-      notify('Not quite. Keep guessing.')
+      notify('Not quite. Try again.')
     }
+
     setGameInput('')
   }
 
-  const confirmResult = async (winnerId: string | null) => {
+  async function chooseSecretIdentity() {
     if (!supabase || !room) return
-    const { data, error } = await supabase.rpc('spriggo_confirm_match_result', {
-      p_match_id: room.data.matchId,
-      p_winner_id: winnerId
+
+    const { data, error } = await supabase.rpc('spriggo_get_my_game_secret', {
+      p_room_id: room.id,
     })
+
     if (error) {
-      notify(error.message)
+      notify('Your secret identity is not available yet.')
       return
     }
-    notify(data || 'Result submitted.')
-    await loadProfile(userId)
+
+    const value = data as Record<string, unknown> | null
+
+    if (value) {
+      setPrivateSecret(
+        String(value.role ?? value.identity ?? value.secret ?? 'Hidden identity')
+      )
+    }
   }
 
-  const chooseGame = (game: Game) => {
-    setActiveGame(game)
-    setShowJoin(true)
-  }
-
-  const isHost = !!room && room.hostId === userId
-  const currentGame = room ? GAMES.find(game => game.id === room.gameId) : null
-
-  const drawPointer = (event: React.PointerEvent<HTMLCanvasElement>) => {
-    if (!room || !isHost || !drawingRef.current) return
+  function drawLine(
+    px: number,
+    py: number,
+    x: number,
+    y: number,
+    color: string,
+    width: number
+  ) {
     const canvas = canvasRef.current
-    const context = canvas?.getContext('2d')
-    if (!canvas || !context) return
+    if (!canvas) return
 
-    const bounds = canvas.getBoundingClientRect()
-    const x = (event.clientX - bounds.left) * canvas.width / bounds.width
-    const y = (event.clientY - bounds.top) * canvas.height / bounds.height
+    const context = canvas.getContext('2d')
+    if (!context) return
 
-    context.lineTo(x, y)
-    context.strokeStyle = canvasColor
-    context.lineWidth = brush
+    context.beginPath()
+    context.strokeStyle = color
+    context.lineWidth = width
     context.lineCap = 'round'
+    context.lineJoin = 'round'
+    context.moveTo(px, py)
+    context.lineTo(x, y)
     context.stroke()
+  }
 
-    channelRef.current?.send({
+  function pointerPosition(event: PointerEvent<HTMLCanvasElement>) {
+    const rect = event.currentTarget.getBoundingClientRect()
+
+    return {
+      x: event.clientX - rect.left,
+      y: event.clientY - rect.top,
+    }
+  }
+
+  function beginDrawing(event: PointerEvent<HTMLCanvasElement>) {
+    if (!room || room.game !== 'draw' || !isHost) return
+
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    canvas.setPointerCapture(event.pointerId)
+    const position = pointerPosition(event)
+
+    ;(canvas as HTMLCanvasElement & { lastPoint?: { x: number; y: number } }).lastPoint =
+      position
+
+    setIsDrawing(true)
+  }
+
+  function continueDrawing(event: PointerEvent<HTMLCanvasElement>) {
+    if (!isDrawing || !room || !isHost) return
+
+    const canvas = canvasRef.current
+    if (!canvas) return
+
+    const position = pointerPosition(event)
+    const drawable = canvas as HTMLCanvasElement & {
+      lastPoint?: { x: number; y: number }
+    }
+
+    const previous = drawable.lastPoint ?? position
+
+    drawLine(previous.x, previous.y, position.x, position.y, canvasColor, brush)
+
+    drawable.lastPoint = position
+
+    void channelRef.current?.send({
       type: 'broadcast',
       event: 'draw',
-      payload: { x, y, color: canvasColor, brush }
+      payload: {
+        px: previous.x,
+        py: previous.y,
+        x: position.x,
+        y: position.y,
+        color: canvasColor,
+        width: brush,
+      },
     })
+  }
+
+  function stopDrawing() {
+    setIsDrawing(false)
+
+    const canvas = canvasRef.current as
+      | (HTMLCanvasElement & { lastPoint?: { x: number; y: number } })
+      | null
+
+    if (canvas) delete canvas.lastPoint
+  }
+
+  function clearCanvas() {
+    const canvas = canvasRef.current
+    const context = canvas?.getContext('2d')
+
+    if (canvas && context) {
+      context.clearRect(0, 0, canvas.width, canvas.height)
+    }
+  }
+
+  async function copyRoomCode() {
+    if (!room) return
+
+    try {
+      await navigator.clipboard.writeText(room.room_code)
+      notify('Room code copied.')
+    } catch {
+      notify(`Room code: ${room.room_code}`)
+    }
+  }
+
+  function leaveRoom() {
+    disconnectRoom()
+    notify('You left the room.')
+  }
+
+  const gameName = GAMES.find((game) => game.id === activeGame)?.name ?? 'Game'
+
+  const inputStyle: CSSProperties = {
+    width: '100%',
+  }
+
+  if (loading) {
+    return (
+      <main className="app-loading">
+        <div className="loading-mark">S</div>
+        <p>INITIALISING SPRIGGO</p>
+        <div className="loading-line" />
+      </main>
+    )
   }
 
   return (
-    <div className="app-shell">
+    <div className="spriggo-app">
       <header className="topbar">
-        <a className="brand" href="#home">
-          <span className="brand-mark"><Sparkles size={20} /></span>
-          <span>spriggo<span className="brand-dot">.</span></span>
-        </a>
+        <button
+          className="brand"
+          onClick={() => {
+            if (room) leaveRoom()
+          }}
+          aria-label="Spriggo home"
+        >
+          <span className="brand-mark">S</span>
+          <span>SPRIGGO<span className="brand-period">.</span></span>
+        </button>
 
-        <nav>
-          <a href="#games">Games</a>
-          <a href="#rankings">Rankings</a>
-          <a href="#how">How to play</a>
+        <nav className="top-navigation">
+          <a href="#games">GAMES</a>
+          <a href="#leaderboard">LEADERBOARD</a>
+          <a href="#profile">PROFILE</a>
         </nav>
 
-        <div className="top-actions">
-          <span className={`status ${supabase && userId ? 'online' : 'offline'}`}>
-            <i />{supabase && userId ? 'LIVE PLAY' : 'CONNECTING'}
-          </span>
-          <div className="rank-mini">
-            <Crown size={13} />
-            <b>{currentRank.name}</b>
-            <small>{rankXp.toLocaleString()} RP</small>
-          </div>
-          <button className="user-pill" onClick={() => {
-            setNameDraft(username)
-            setShowName(true)
-          }}>
-            {username || 'Choose name'} <ChevronDown size={14} />
+        <div className="topbar-right">
+          <span className="online-indicator" />
+          <span className="connection-label">ONLINE</span>
+          <span className="topbar-username">{username || 'NEW PLAYER'}</span>
+          <button
+            className="icon-button"
+            title="Leave room"
+            onClick={leaveRoom}
+            disabled={!room}
+          >
+            <LogOut size={17} />
           </button>
         </div>
       </header>
 
-      <main id="home">
-        <section className="hero">
-          <div className="hero-copy">
-            <div className="hero-kicker"><span className="sparkle-dot" /> THE INTERNET'S NEW PLAYGROUND</div>
-            <h1>Make<br /><em>your</em> move<span className="period">.</span></h1>
-            <p>Bring your people. Pick your game. Make a moment out of it. No passwords, no complicated setup. Just play.</p>
-            <div className="hero-actions">
-              <a className="primary big" href="#games"><Play size={17} /> Enter the playground</a>
-              <a className="secondary big" href="#rankings">View the ranks <ArrowRight size={16} /></a>
-            </div>
-            <div className="hero-proof">
-              <span><Users size={15} /> BUILT FOR YOUR CREW</span>
-              <span><Zap size={14} /> QUICK ROUNDS. BIG ENERGY.</span>
-            </div>
-          </div>
-
-          <div className="hero-art">
-            <div className="orbit orbit-one" />
-            <div className="orbit orbit-two" />
-            <div className="hero-glow" />
-            <div className="float-card card-draw"><b>DRAW IT</b><small>Can you guess?</small></div>
-            <div className="float-card card-truth"><b>TRUTH OR DARE?</b><small>Your turn to choose</small></div>
-            <div className="float-card card-chaos"><b>MAKE YOUR MOVE</b><small>Room is waiting</small></div>
-            <div className="center-game">
-              <div className="center-ring"><Gamepad2 size={76} /></div>
-              <div className="center-stars">✦　✧　✦</div>
-            </div>
-            <div className="art-label">PICK A GAME <ArrowRight size={13} /></div>
-          </div>
-        </section>
-
-        <section className="ticker">
-          <span>PLAY TOGETHER</span><b>✦</b>
-          <span>MAKE MEMORIES</span><b>✦</b>
-          <span>FRIENDLY CHAOS</span><b>✦</b>
-          <span>NO PASSWORDS</span><b>✦</b>
-          <span>PLAY TOGETHER</span>
-        </section>
-
-        <section id="rankings" className="rank-section">
-          <div className="rank-card">
-            <div className="rank-card-head">
-              <div>
-                <span className="eyebrow">YOUR COMPETITIVE JOURNEY</span>
-                <h2>Climb the <em>Spriggo ranks.</em></h2>
-                <p>Earn Rank Points and work your way to the final rank.</p>
-              </div>
-              <div className="rank-emblem" style={{ '--rank-color': currentRank.color } as React.CSSProperties}>
-                <Crown size={30} />
-                <b>{currentRank.name}</b>
-                <small>{rankXp.toLocaleString()} RP</small>
-              </div>
-            </div>
-
-            <div className="rank-progress-meta">
-              <span>{rankXp.toLocaleString()} RP</span>
-              <span>{nextRank ? `${nextRank.min - rankXp} RP to ${nextRank.name}` : 'MAXIMUM RANK'}</span>
-            </div>
-            <div className="rank-progress"><span style={{ width: `${rankProgress}%` }} /></div>
-
-            <div className="rank-ladder">
-              {RANKS.map(rank => (
-                <div
-                  key={rank.name}
-                  className={`rank-step ${currentRank.name === rank.name ? 'current' : ''}`}
-                  style={{ '--rank-color': rank.color } as React.CSSProperties}
-                >
-                  <span className="rank-dot"><Crown size={13} /></span>
-                  <b>{rank.name}</b>
-                  <small>{rank.min.toLocaleString()} RP</small>
-                </div>
-              ))}
-            </div>
-          </div>
-        </section>
-
-        <section id="games" className="games-section">
-          <div className="section-heading">
-            <div>
-              <span className="eyebrow">THE PLAYGROUND</span>
-              <h2>Pick your kind of <em>fun.</em></h2>
-              <p>Five games. Different ways to bring your crew together.</p>
-            </div>
-            <div className="game-count"><strong>05</strong><span>GAMES<br />READY TO PLAY</span></div>
-          </div>
-
-          <div className="game-controls">
-            <div className="filters">
-              {['All', 'Conversation', 'Party', 'Creative'].map(item => (
-                <button
-                  key={item}
-                  className={category === item ? 'filter active' : 'filter'}
-                  onClick={() => setCategory(item)}
-                >{item}</button>
-              ))}
-            </div>
-            <input
-              className="search"
-              value={search}
-              onChange={event => setSearch(event.target.value)}
-              placeholder="Find a game..."
-            />
-          </div>
-
-          <div className="game-grid">
-            {filteredGames.map((game, index) => (
-              <article
-                className="game-card"
-                key={game.id}
-                style={{ '--accent': game.color } as React.CSSProperties}
-              >
-                <div className="game-card-top">
-                  <span className="game-tag">{game.tag}</span>
-                  <span className="card-number">0{index + 1}</span>
-                </div>
-                <div className="game-card-body">
-                  <div className="card-meta"><span>{game.category}</span><span><Users size={13} /> {game.players}</span></div>
-                  <h3>{game.name}</h3>
-                  <p>{game.description}</p>
-                  <button className="card-play" onClick={() => chooseGame(game)}>
-                    Play game <ArrowRight size={15} />
-                  </button>
-                </div>
-              </article>
-            ))}
-          </div>
-          {filteredGames.length === 0 && <div className="empty-state">No games found.</div>}
-        </section>
-
-        <section id="how" className="how-section">
-          <div className="how-intro">
-            <span className="eyebrow">NO FUSS, JUST FUN</span>
-            <h2>You're three steps<br />from <em>game on.</em></h2>
-            <p>You bring the people. Spriggo brings the fun.</p>
-          </div>
-          <div className="steps">
-            <div className="step"><span>01</span><div className="step-icon"><Users /></div><h3>Pick a name</h3><p>No password. Choose the name your friends know you by.</p></div>
-            <div className="step"><span>02</span><div className="step-icon"><Gamepad2 /></div><h3>Choose a game</h3><p>Find your vibe and create a room.</p></div>
-            <div className="step"><span>03</span><div className="step-icon"><Link2 /></div><h3>Invite your crew</h3><p>Share the room code and play together.</p></div>
-          </div>
-        </section>
-
-        <section className="cta-band">
-          <div><span className="eyebrow">YOUR PEOPLE ARE WAITING</span><h2>Less scrolling.<br /><em>More playing.</em></h2></div>
-          <a href="#games" className="primary big">Find your game <ArrowRight size={17} /></a>
-          <div className="cta-deco">✳</div>
-        </section>
-      </main>
-
-      <footer id="about">
-        <a className="brand" href="#home"><span className="brand-mark"><Sparkles size={18} /></span><span>spriggo<span className="brand-dot">.</span></span></a>
-        <div className="footer-mid"><b>Play Together. Connect. Compete. Repeat.</b><small>A little more fun in every link.</small></div>
-        <div className="footer-credit">Designed and built by <b>spriggaun86</b></div>
-        <div className="footer-bottom"><span>© 2026 Spriggo.</span><span><Shield size={13} /> Be kind. Play fair.</span></div>
-      </footer>
-
-      {showName && (
-        <div className="modal-backdrop">
-          <div className="modal">
-            <button className="modal-close" onClick={() => setShowName(false)}><X /></button>
-            <div className="modal-icon"><Sparkles /></div>
-            <span className="eyebrow">WELCOME TO SPRIGGO</span>
-            <h2>What should we call you?</h2>
-            <p>Pick a name your friends will recognise. No password, no fuss.</p>
-            <input
-              autoFocus
-              maxLength={16}
-              value={nameDraft}
-              onChange={event => setNameDraft(event.target.value)}
-              onKeyDown={event => event.key === 'Enter' && saveName()}
-              placeholder="Your username"
-            />
-            <small className="muted">3–16 characters · letters, numbers and underscores</small>
-            <button className="primary full" onClick={saveName}>Let's play <ArrowRight size={16} /></button>
-          </div>
+      {notice && (
+        <div className="notice">
+          <span>{notice}</span>
+          <button onClick={() => setNotice('')} aria-label="Close notice">
+            <X size={16} />
+          </button>
         </div>
       )}
 
-      {showJoin && activeGame && (
-        <div className="modal-backdrop">
-          <div className="modal">
-            <button className="modal-close" onClick={() => setShowJoin(false)}><X /></button>
-            <span className="eyebrow">{activeGame.category.toUpperCase()}</span>
-            <h2>{activeGame.name}</h2>
-            <p>{activeGame.description}</p>
-            <button className="primary full" disabled={loading || !userId} onClick={() => createRoom(activeGame)}>
-              <Plus size={16} /> {loading ? 'Creating...' : 'Create a room'}
-            </button>
-            <div className="modal-divider"><span>OR JOIN A FRIEND</span></div>
-            <div className="join-row">
+      {!room ? (
+        <main className="home-page">
+          <section className="hero-section">
+            <div className="hero-copy">
+              <div className="eyebrow">
+                <span className="eyebrow-line" />
+                THE SOCIAL PLAYGROUND
+              </div>
+
+              <h1>
+                GOOD TIMES.
+                <br />
+                <span>NO LIMITS.</span>
+              </h1>
+
+              <p className="hero-description">
+                Five ways to challenge your friends, reveal the unexpected
+                and turn an ordinary hangout into something unforgettable.
+              </p>
+
+              <div className="hero-actions">
+                <a href="#games" className="primary-button">
+                  EXPLORE GAMES <ArrowRight size={17} />
+                </a>
+                <button
+                  className="secondary-button"
+                  onClick={() => setShowJoin(true)}
+                >
+                  <DoorOpen size={17} /> JOIN A ROOM
+                </button>
+              </div>
+
+              <div className="hero-stats">
+                <div>
+                  <strong>05</strong>
+                  <span>GAMES</span>
+                </div>
+                <div>
+                  <strong>∞</strong>
+                  <span>POSSIBILITIES</span>
+                </div>
+                <div>
+                  <strong>01</strong>
+                  <span>COMMUNITY</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="hero-art">
+              <div className="hero-art-grid" />
+              <div className="hero-orbit orbit-one" />
+              <div className="hero-orbit orbit-two" />
+              <div className="hero-center-card">
+                <div className="hero-center-top">
+                  <span>SPRIGGO / PLAY</span>
+                  <span className="hero-live"><span /> LIVE</span>
+                </div>
+                <div className="hero-symbol">S<span>.</span></div>
+                <div className="hero-center-bottom">
+                  <span>YOUR PEOPLE.</span>
+                  <span>YOUR GAME.</span>
+                </div>
+              </div>
+              <div className="floating-tag tag-one">
+                <Sparkles size={15} /> UNPREDICTABLE
+              </div>
+              <div className="floating-tag tag-two">
+                <Users size={15} /> PLAY TOGETHER
+              </div>
+              <div className="hero-number">001 / 005</div>
+            </div>
+          </section>
+
+          <section className="games-section" id="games">
+            <div className="section-heading">
+              <div>
+                <div className="eyebrow">
+                  <span className="eyebrow-line" />
+                  PICK YOUR EXPERIENCE
+                </div>
+                <h2>THE PLAYLIST<span>.</span></h2>
+              </div>
+              <div className="game-count">05 EXPERIENCES / ONE PLATFORM</div>
+            </div>
+
+            <div className="game-toolbar">
+              <div className="game-categories">
+                {['All', 'Social', 'Thinking', 'Creative', 'Conversation', 'Mystery'].map(
+                  (item) => (
+                    <button
+                      key={item}
+                      className={category === item ? 'category-active' : ''}
+                      onClick={() => setCategory(item)}
+                    >
+                      {item.toUpperCase()}
+                    </button>
+                  )
+                )}
+              </div>
+
               <input
-                maxLength={6}
-                value={roomInput}
-                onChange={event => setRoomInput(event.target.value.toUpperCase())}
-                placeholder="Enter room code"
+                className="game-search"
+                value={search}
+                onChange={(event) => setSearch(event.target.value)}
+                placeholder="SEARCH GAMES..."
               />
-              <button className="secondary" disabled={loading || !userId} onClick={joinRoom}>
-                Join <ArrowRight size={15} />
+            </div>
+
+            <div className="games-grid">
+              {filteredGames.map((game, index) => {
+                const Icon = game.icon
+
+                return (
+                  <article className="game-card" key={game.id}>
+                    <div className="game-card-top">
+                      <span>0{index + 1} / EXPERIENCE</span>
+                      <span className="game-card-category">{game.category}</span>
+                    </div>
+
+                    <div className="game-icon">
+                      <Icon size={31} strokeWidth={1.6} />
+                    </div>
+
+                    <h3>{game.name}</h3>
+                    <p>{game.description}</p>
+
+                    <div className="game-card-bottom">
+                      <span>{game.players}</span>
+                      <button
+                        onClick={() => void createRoom(game.id)}
+                        disabled={roomLoading}
+                        aria-label={`Create ${game.name} room`}
+                      >
+                        <ArrowRight size={19} />
+                      </button>
+                    </div>
+                  </article>
+                )
+              })}
+            </div>
+
+            {filteredGames.length === 0 && (
+              <div className="empty-state">NO GAMES MATCH YOUR SEARCH.</div>
+            )}
+          </section>
+
+          <section className="lower-dashboard">
+            <div className="profile-panel" id="profile">
+              <div className="panel-heading">
+                <span>PLAYER PROFILE</span>
+                <span className="panel-number">01</span>
+              </div>
+
+              <div className="profile-identity">
+                <div className="profile-avatar">
+                  {(username || 'S').charAt(0).toUpperCase()}
+                </div>
+                <div>
+                  <h3>{username || 'Create your identity'}</h3>
+                  <span>{currentRank.name.toUpperCase()} RANK</span>
+                </div>
+              </div>
+
+              <label className="field-label" htmlFor="username">
+                PLAYER NAME
+              </label>
+              <div className="username-row">
+                <input
+                  id="username"
+                  value={usernameInput}
+                  onChange={(event) => setUsernameInput(event.target.value)}
+                  placeholder="Choose a username"
+                  maxLength={18}
+                />
+                <button onClick={() => void saveUsername()}>
+                  SAVE <Check size={15} />
+                </button>
+              </div>
+
+              <div className="rp-row">
+                <span>RANK POINTS</span>
+                <strong>{rankXp.toLocaleString()} RP</strong>
+              </div>
+
+              <div className="rank-progress">
+                <div style={{ width: `${rankProgress}%` }} />
+              </div>
+
+              <div className="rank-next">
+                <span>{currentRank.name}</span>
+                <span>{nextRank ? `${nextRank.min - rankXp} RP TO ${nextRank.name}` : 'MAXIMUM RANK'}</span>
+              </div>
+            </div>
+
+            <div className="leaderboard-panel" id="leaderboard">
+              <div className="panel-heading">
+                <span>GLOBAL LEADERBOARD</span>
+                <span className="panel-number">02</span>
+              </div>
+
+              <div className="leaderboard-title">
+                <Trophy size={21} />
+                <div>
+                  <h3>THE TOP PLAYERS</h3>
+                  <p>THE COMPETITION NEVER STOPS.</p>
+                </div>
+                <button onClick={() => void loadLeaderboard()} title="Refresh leaderboard">
+                  <RotateCcw size={16} />
+                </button>
+              </div>
+
+              <div className="leaderboard-list">
+                {leaderboard.length === 0 ? (
+                  <div className="empty-leaderboard">No ranked players yet.</div>
+                ) : (
+                  leaderboard.map((player, index) => (
+                    <div className="leaderboard-row" key={player.id}>
+                      <span className="leaderboard-position">
+                        {String(index + 1).padStart(2, '0')}
+                      </span>
+                      <span className="leaderboard-player">
+                        {player.username}
+                        {player.id === userId && <small>YOU</small>}
+                      </span>
+                      <span className="leaderboard-rank">
+                        {getRank(player.rp).name}
+                      </span>
+                      <strong>{player.rp.toLocaleString()} RP</strong>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </section>
+
+          <footer className="site-footer">
+            <div className="footer-brand">SPRIGGO<span>.</span></div>
+            <p>THE SOCIAL PLAYGROUND.</p>
+            <span>DESIGNED AND BUILT BY SPRIGGAUN86</span>
+          </footer>
+        </main>
+      ) : (
+        <main className="room-page">
+          <div className="room-topline">
+            <button className="back-button" onClick={leaveRoom}>
+              <ArrowLeft size={17} /> LEAVE ROOM
+            </button>
+            <span>SPRIGGO / MULTIPLAYER / {room.room_code}</span>
+          </div>
+
+          <section className="room-header">
+            <div>
+              <div className="eyebrow">
+                <span className="eyebrow-line" />
+                MULTIPLAYER SESSION
+              </div>
+              <h1>{gameName}<span>.</span></h1>
+              <p>YOUR ROOM. YOUR PEOPLE. YOUR RULES.</p>
+            </div>
+
+            <div className="room-code-box">
+              <span>ROOM CODE</span>
+              <strong>{room.room_code}</strong>
+              <button onClick={() => void copyRoomCode()}>
+                <Copy size={15} /> COPY
               </button>
             </div>
-            <small className="muted">Room codes are shared by the person who created the room.</small>
-          </div>
-        </div>
-      )}
-
-      {room && currentGame && (
-        <div className="room-overlay">
-          <div className="room-header">
-            <button className="back-btn" onClick={closeRoom}><ArrowLeft size={16} /> Back to games</button>
-            <div className="room-game-title"><b>{currentGame.name}</b><span className="room-code-mini">{room.code}</span></div>
-            <button className="icon-btn" onClick={() => {
-              navigator.clipboard?.writeText(room.code)
-              notify('Room code copied')
-            }}><Copy size={16} /></button>
-          </div>
+          </section>
 
           <div className="room-layout">
-            <div className="room-main">
-              {!room.started ? (
-                <div className="lobby-panel">
-                  <div className="lobby-top">
-                    <div><span className="eyebrow">ROOM LOBBY</span><h2>{currentGame.name}</h2><p>Invite your people and start when everyone is ready.</p></div>
-                    <div className="room-code"><small>ROOM CODE</small><strong>{room.code}</strong></div>
+            <section className="game-stage">
+              {!gameStarted ? (
+                <div className="lobby-stage">
+                  <div className="stage-label">
+                    <span className="online-indicator" /> WAITING ROOM
                   </div>
-                  <div className="players-grid">
-                    {room.players.map(player => (
-                      <div className="player-chip" key={player.id}>
-                        <div className="avatar">{player.name.slice(0, 1).toUpperCase()}</div>
-                        <div><b>{player.name}</b><small>{player.isHost ? 'Host' : 'Player'}</small></div>
-                        {player.isHost && <Crown size={16} />}
-                      </div>
-                    ))}
+                  <div className="lobby-symbol">
+                    <Users size={43} strokeWidth={1.2} />
                   </div>
-                  <div className="lobby-actions">
-                    <span className="muted"><Users size={15} /> {room.players.length} players connected</span>
-                    {isHost
-                      ? <button className="primary" disabled={loading || room.players.length < 2} onClick={startGame}><Play size={16} /> {loading ? 'Starting...' : 'Start game'}</button>
-                      : <span className="waiting">Waiting for host to start</span>}
-                  </div>
-                  {isHost && room.players.length < 2 && <p className="tiny-note">At least two players are needed to start.</p>}
+                  <h2>THE CREW IS HERE?</h2>
+                  <p>
+                    Wait for your friends to join. The host can start the
+                    experience when everyone is ready.
+                  </p>
+
+                  {isHost && room.game === 'questions' && (
+                    <div className="game-setup">
+                      <label className="field-label">SECRET ANSWER</label>
+                      <input
+                        value={gameInput}
+                        onChange={(event) => setGameInput(event.target.value)}
+                        placeholder="Enter the secret object or person..."
+                      />
+                      <small>Keep this answer hidden from the other players.</small>
+                    </div>
+                  )}
+
+                  {isHost ? (
+                    <button
+                      className="primary-button start-button"
+                      onClick={() => void startGame()}
+                    >
+                      <Play size={17} /> START GAME
+                    </button>
+                  ) : (
+                    <div className="waiting-message">
+                      <span className="pulse-dot" /> WAITING FOR THE HOST
+                    </div>
+                  )}
                 </div>
               ) : (
-                <div className="play-area">
-                  {room.gameId === 'truth' && (
-                    <>
-                      <div className="game-prompt"><span className="eyebrow">THE NEXT PROMPT</span><h2>Truth or <em>Dare?</em></h2><p>Choose your challenge. Keep it fun and respect everyone's boundaries.</p></div>
-                      {isHost && <div className="choice-grid">
-                        <button className="choice truth" onClick={() => updateGame({ kind: 'TRUTH', prompt: pick(TRUTHS) })}>TRUTH<span>Tell us something real</span></button>
-                        <button className="choice dare" onClick={() => updateGame({ kind: 'DARE', prompt: pick(DARES) })}>DARE<span>Take on a silly challenge</span></button>
-                      </div>}
-                      <div className="prompt-card"><small>{room.data.kind || 'YOUR PROMPT'}</small><h3>{room.data.prompt || 'The host will reveal a prompt.'}</h3></div>
-                    </>
+                <div className="active-game-stage">
+                  <div className="stage-label">
+                    <span className="online-indicator" /> GAME IN PROGRESS
+                  </div>
+
+                  {room.game === 'truth' && (
+                    <div className="prompt-game">
+                      <div className="prompt-label">THE QUESTION</div>
+                      <h2>{gamePrompt}</h2>
+                      <p>Take turns answering honestly.</p>
+                      {isHost && (
+                        <button className="primary-button" onClick={() => void nextPrompt()}>
+                          NEXT QUESTION <ArrowRight size={17} />
+                        </button>
+                      )}
+                    </div>
                   )}
 
-                  {room.gameId === 'questions' && (
-                    <>
-                      <div className="game-prompt"><span className="eyebrow">GUESS THE SECRET</span><h2>20 Questions</h2><p>Ask yes-or-no questions and work out the secret answer.</p></div>
-                      {isHost && <div className="secret-card"><small>SECRET ANSWER · HOST ONLY</small><input value={gameInput} onChange={event => setGameInput(event.target.value)} placeholder="Set your secret before starting" /></div>}
-                      <div className="question-count"><b>{room.data.count || 0}</b><span>/ 20 questions used</span></div>
-                      <div className="join-row"><input value={gameInput} onChange={event => setGameInput(event.target.value)} placeholder="Ask a yes/no question" /><button className="primary" onClick={() => {
-                        if (!gameInput.trim()) return
-                        updateGame({ lastQuestion: gameInput.trim(), count: Math.min(20, (room.data.count || 0) + 1) })
-                        setGameInput('')
-                      }}>Ask</button></div>
-                      <div className="prompt-card"><small>LATEST QUESTION</small><h3>{room.data.lastQuestion || 'No questions asked yet.'}</h3></div>
-                      {isHost && <div className="row-actions">{['YES', 'NO', 'SOMETIMES'].map(answer => <button className="soft-btn" key={answer} onClick={() => updateGame({ answer })}>{answer}</button>)}</div>}
-                      <p className="answer">{room.data.answer ? `Host answered: ${room.data.answer}` : 'Waiting for an answer.'}</p>
-                      {!isHost && <div className="join-row"><input value={gameInput} onChange={event => setGameInput(event.target.value)} placeholder="Guess the secret answer" /><button className="primary" onClick={checkGuess}>Guess</button></div>}
-                    </>
+                  {room.game === 'questions' && (
+                    <div className="prompt-game">
+                      <div className="prompt-label">TWENTY QUESTIONS</div>
+                      <h2>What is the secret answer?</h2>
+                      <p>Ask the host yes-or-no questions and narrow it down.</p>
+                      <div className="game-answer-row">
+                        <input
+                          value={gameInput}
+                          onChange={(event) => setGameInput(event.target.value)}
+                          onKeyDown={(event) => {
+                            if (event.key === 'Enter') void sendMessage()
+                          }}
+                          placeholder="Ask your question in the room chat..."
+                        />
+                        <button onClick={() => void sendMessage()}>
+                          <Send size={17} />
+                        </button>
+                      </div>
+                    </div>
                   )}
 
-                  {room.gameId === 'draw' && (
-                    <>
-                      <div className="game-prompt compact"><span className="eyebrow">DRAW & GUESS</span><h2>Skribblo</h2><p>The artist draws. Everyone else guesses.</p></div>
-                      {isHost && <div className="draw-tools">
-                        <select value={canvasColor} onChange={event => setCanvasColor(event.target.value)}>
-                          <option value="#29243d">Ink</option><option value="#ff5d83">Pink</option><option value="#5c9dff">Blue</option><option value="#39c9a0">Green</option><option value="#ffc14f">Yellow</option>
-                        </select>
-                        <input aria-label="Brush size" type="range" min="2" max="18" value={brush} onChange={event => setBrush(Number(event.target.value))} />
-                        <button className="soft-btn" onClick={() => {
-                          const context = canvasRef.current?.getContext('2d')
-                          if (context && canvasRef.current) context.clearRect(0, 0, canvasRef.current.width, canvasRef.current.height)
-                          channelRef.current?.send({ type: 'broadcast', event: 'draw-clear', payload: {} })
-                        }}>Clear</button>
-                      </div>}
+                  {room.game === 'draw' && (
+                    <div className="drawing-game">
+                      <div className="drawing-heading">
+                        <div>
+                          <div className="prompt-label">SKRIBBLO / DRAWING BOARD</div>
+                          <h2>{isHost ? `YOUR WORD: ${privateSecret || 'Loading...'}` : 'GUESS THE DRAWING'}</h2>
+                        </div>
+                        {isHost && (
+                          <button className="clear-button" onClick={clearCanvas}>
+                            CLEAR CANVAS
+                          </button>
+                        )}
+                      </div>
+
                       <canvas
                         ref={canvasRef}
-                        width={900}
-                        height={330}
+                        width={800}
+                        height={450}
                         className="drawing-canvas"
-                        onPointerDown={event => {
-                          if (!isHost) return
-                          drawingRef.current = true
-                          const canvas = canvasRef.current!
-                          const bounds = canvas.getBoundingClientRect()
-                          const x = (event.clientX - bounds.left) * canvas.width / bounds.width
-                          const y = (event.clientY - bounds.top) * canvas.height / bounds.height
-                          const context = canvas.getContext('2d')!
-                          context.beginPath()
-                          context.moveTo(x, y)
-                          channelRef.current?.send({ type: 'broadcast', event: 'draw-start', payload: { x, y, color: canvasColor, brush } })
-                        }}
-                        onPointerMove={drawPointer}
-                        onPointerUp={() => { drawingRef.current = false; channelRef.current?.send({ type: 'broadcast', event: 'draw-end', payload: {} }) }}
-                        onPointerLeave={() => { drawingRef.current = false; channelRef.current?.send({ type: 'broadcast', event: 'draw-end', payload: {} }) }}
+                        onPointerDown={beginDrawing}
+                        onPointerMove={continueDrawing}
+                        onPointerUp={stopDrawing}
+                        onPointerLeave={stopDrawing}
                       />
-                      {!isHost && <div className="join-row"><input value={gameInput} onChange={event => setGameInput(event.target.value)} placeholder="Guess the drawing" /><button className="primary" onClick={checkGuess}>Guess</button></div>}
-                      {isHost && <p className="tiny-note">Your drawing word stays private to you.</p>}
-                    </>
+
+                      {isHost ? (
+                        <div className="drawing-tools">
+                          {['#ffffff', '#111111', '#f04444', '#e5c84b', '#45b879', '#4388e8', '#ad70dc'].map(
+                            (color) => (
+                              <button
+                                key={color}
+                                className={canvasColor === color ? 'color-selected' : ''}
+                                style={{ background: color }}
+                                onClick={() => setCanvasColor(color)}
+                                aria-label={`Select ${color}`}
+                              />
+                            )
+                          )}
+                          <input
+                            type="range"
+                            min="2"
+                            max="24"
+                            value={brush}
+                            onChange={(event) => setBrush(Number(event.target.value))}
+                          />
+                        </div>
+                      ) : (
+                        <div className="game-answer-row">
+                          <input
+                            value={gameInput}
+                            onChange={(event) => setGameInput(event.target.value)}
+                            onKeyDown={(event) => {
+                              if (event.key === 'Enter') void checkGuess()
+                            }}
+                            placeholder="Guess the word..."
+                          />
+                          <button onClick={() => void checkGuess()}>
+                            <Send size={17} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   )}
 
-                  {room.gameId === 'rather' && (
-                    <>
-                      <div className="game-prompt"><span className="eyebrow">PICK A SIDE</span><h2>Would you rather...</h2><p>Choose one. Then explain your choice.</p></div>
-                      <div className="rather-grid">
-                        {(room.data.options || pick(RATHER)).map((option: string, index: number) => (
-                          <button key={index} onClick={() => {
-                            setMyVote(index === 0 ? 'A' : 'B')
-                            channelRef.current?.send({ type: 'broadcast', event: 'rather-vote', payload: { playerId: userId, vote: index === 0 ? 'A' : 'B' } })
-                          }}><b>{index === 0 ? 'A' : 'B'}</b><span>{option}</span></button>
-                        ))}
+                  {room.game === 'rather' && (
+                    <div className="prompt-game">
+                      <div className="prompt-label">WOULD YOU RATHER?</div>
+                      {gameChoice ? (
+                        <div className="rather-options">
+                          {gameChoice.map((choice) => (
+                            <button
+                              key={choice}
+                              className={selectedChoice === choice ? 'choice-selected' : ''}
+                              onClick={() => setSelectedChoice(choice)}
+                            >
+                              {choice}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <h2>Waiting for the next question...</h2>
+                      )}
+                      {selectedChoice && (
+                        <p className="choice-feedback">YOU CHOSE: {selectedChoice}</p>
+                      )}
+                      {isHost && (
+                        <button className="primary-button" onClick={() => void nextPrompt()}>
+                          NEXT CHOICE <ArrowRight size={17} />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {room.game === 'identity' && (
+                    <div className="prompt-game identity-game">
+                      <div className="prompt-label">SECRET IDENTITY</div>
+                      <div className="identity-symbol">
+                        <EyeOff size={37} />
                       </div>
-                      <p className="answer">Your pick: {myVote || 'Not voted yet'}</p>
-                      {isHost && <button className="soft-btn" onClick={() => updateGame({ options: pick(RATHER) })}>Next question <ArrowRight size={14} /></button>}
-                    </>
+                      <h2>WHO ARE YOU?</h2>
+                      <p>Your identity is private. Ask questions to discover your role.</p>
+                      <button
+                        className="secondary-button"
+                        onClick={() => void chooseSecretIdentity()}
+                      >
+                        REVEAL MY IDENTITY <Eye size={16} />
+                      </button>
+                      {privateSecret && (
+                        <div className="private-secret">
+                          <span>YOUR PRIVATE IDENTITY</span>
+                          <strong>{privateSecret}</strong>
+                        </div>
+                      )}
+                    </div>
                   )}
-
-                  {room.gameId === 'identity' && (
-                    <>
-                      <div className="game-prompt"><span className="eyebrow">BLUFF & REVEAL</span><h2>Secret Identity</h2><p>Everyone has a role. Give clues without revealing too much.</p></div>
-                      <div className="prompt-card"><small>YOUR PRIVATE ROLE</small><h3>{privateSecret?.role || privateSecret?.secret || 'Your role will appear here when dealt.'}</h3><p className="muted">Keep your role secret until the reveal.</p></div>
-                      {isHost && <p className="tiny-note">Roles are assigned by the server when the game starts.</p>}
-                    </>
-                  )}
-
-                  <div className="match-finish">
-                    <p className="tiny-note">Match results are handled by the server. RP is not awarded by this screen alone.</p>
-                  </div>
                 </div>
               )}
-            </div>
+            </section>
 
-            <aside className="room-side">
-              <div className="side-panel">
-                <div className="side-title"><h3><Users size={16} /> Players</h3><span>{room.players.length}</span></div>
-                {room.players.map(player => (
-                  <div className="side-player" key={player.id}>
-                    <div className="avatar small">{player.name.slice(0, 1).toUpperCase()}</div>
-                    <span>{player.name}</span>
-                    {player.isHost && <Crown size={14} />}
+            <aside className="room-sidebar">
+              <section className="players-panel">
+                <div className="panel-heading">
+                  <span>PLAYERS</span>
+                  <span>{players.length} ONLINE</span>
+                </div>
+
+                {players.map((player) => (
+                  <div className="room-player" key={player.id}>
+                    <div className="player-avatar">
+                      {player.username.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="room-player-name">
+                      <strong>{player.username}</strong>
+                      <span>{player.id === userId ? 'YOU' : player.isHost ? 'HOST' : 'PLAYER'}</span>
+                    </div>
+                    {player.isHost && <Crown size={16} />}
+                    <span className="online-indicator" />
                   </div>
                 ))}
-              </div>
 
-              <div className="side-panel chat-panel">
-                <div className="side-title"><h3><MessageCircle size={16} /> Room chat</h3><span>LIVE</span></div>
-                <div className="messages">
-                  {room.messages.map(message => (
-                    <div className="message" key={message.id}>
-                      <div><b>{message.name}</b><small>{message.time}</small></div>
-                      <p>{message.text}</p>
+                {players.length === 0 && (
+                  <p className="empty-players">Waiting for players...</p>
+                )}
+              </section>
+
+              <section className="room-chat">
+                <div className="panel-heading">
+                  <span><MessageCircle size={15} /> ROOM CHAT</span>
+                  <span>LIVE</span>
+                </div>
+
+                <div className="chat-messages">
+                  {messages.map((message) => (
+                    <div
+                      className={`chat-message ${message.user_id === userId ? 'own-message' : ''}`}
+                      key={message.id}
+                    >
+                      <strong>{message.username}</strong>
+                      <p>{message.message}</p>
                     </div>
                   ))}
-                  {room.messages.length === 0 && <div className="chat-empty">Say hey to your room.</div>}
+                  <div ref={chatEndRef} />
                 </div>
-                <div className="chat-compose">
-                  <input value={chatDraft} onChange={event => setChatDraft(event.target.value)} onKeyDown={event => event.key === 'Enter' && sendMessage()} placeholder="Send a message..." />
-                  <button onClick={sendMessage}><Send size={15} /></button>
-                </div>
-              </div>
 
-              <button className="leave-btn" onClick={closeRoom}><DoorOpen size={15} /> Leave room</button>
+                <form
+                  className="chat-input-row"
+                  onSubmit={(event) => {
+                    event.preventDefault()
+                    void sendMessage()
+                  }}
+                >
+                  <input
+                    value={chatDraft}
+                    onChange={(event) => setChatDraft(event.target.value)}
+                    placeholder="Say something..."
+                    maxLength={300}
+                  />
+                  <button type="submit" disabled={!chatDraft.trim()}>
+                    <Send size={17} />
+                  </button>
+                </form>
+              </section>
             </aside>
+          </div>
+        </main>
+      )}
+
+      {showJoin && (
+        <div className="modal-backdrop" onClick={() => setShowJoin(false)}>
+          <div className="join-modal" onClick={(event) => event.stopPropagation()}>
+            <button
+              className="modal-close"
+              onClick={() => setShowJoin(false)}
+              aria-label="Close"
+            >
+              <X size={20} />
+            </button>
+            <div className="eyebrow">
+              <span className="eyebrow-line" />
+              FIND YOUR PEOPLE
+            </div>
+            <h2>JOIN A ROOM<span>.</span></h2>
+            <p>Enter the room code shared by your friend.</p>
+            <label className="field-label">ROOM CODE</label>
+            <input
+              className="room-code-input"
+              value={roomInput}
+              onChange={(event) => setRoomInput(event.target.value.toUpperCase())}
+              placeholder="ENTER CODE"
+              maxLength={12}
+            />
+            <button
+              className="primary-button modal-join-button"
+              onClick={() => void joinRoom()}
+              disabled={roomLoading}
+            >
+              {roomLoading ? 'JOINING...' : 'JOIN ROOM'} <ArrowRight size={17} />
+            </button>
           </div>
         </div>
       )}
 
       {rankCelebration && (
-        <div className="modal-backdrop rank-celebration">
-          <div className="modal unemployed-modal">
-            <div className="unemployed-crown"><Crown size={42} /></div>
-            <span className="eyebrow">THE GRIND IS OVER</span>
-            <h2>CONGRATULATIONS.</h2>
-            <h3>YOU'RE UNEMPLOYED.</h3>
-            <p>You've officially spent too much time on Spriggo. Your dedication is questionable. Your rank is legendary.</p>
-            <strong>GO TOUCH GRASS.</strong>
-            <button className="primary full" onClick={() => setRankCelebration(false)}>Continue</button>
-          </div>
+        <div className="rank-celebration">
+          <button onClick={() => setRankCelebration(false)}>
+            <X size={20} />
+          </button>
+          <Trophy size={40} />
+          <h2>RANK UP!</h2>
+          <p>Congratulations. Go touch grass.</p>
         </div>
       )}
-
-      {notice && <div className="toast"><Check size={16} />{notice}</div>}
     </div>
   )
 }
