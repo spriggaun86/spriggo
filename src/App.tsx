@@ -572,9 +572,12 @@ export default function App() {
 
     setRoomLoading(true)
 
-    const { data, error } = await supabase.rpc('spriggo_create_room', {
-      p_game: game,
-    })
+    const roomCode = Math.random().toString(36).substring(2, 8).toUpperCase()
+
+const { data, error } = await supabase.rpc('spriggo_create_room', {
+  p_room_code: roomCode,
+  p_game: game,
+})
 
     if (error) {
       notify(`Could not create room: ${error.message}`)
