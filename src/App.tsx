@@ -1,4 +1,3 @@
-
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { PointerEvent } from 'react'
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
@@ -740,28 +739,32 @@ export default function App() {
         .substring(2, 8)
         .toUpperCase()
 
-      const { data, error } = await supabase.rpc('spriggo_create_room', {
+      const { error } = await supabase.rpc('spriggo_create_room', {
         p_room_code: roomCode,
         p_game: game,
       })
 
       if (error) throw error
 
-      const roomId = extractRoomId(data)
+      const { data: roomData, error: roomError } = await supabase
+        .from('rooms')
+        .select('id, room_code, game, host_id, status')
+        .eq('room_code', roomCode)
+        .eq('host_id', userId)
+        .single()
 
-      if (!roomId) {
+      if (roomError) {
         throw new Error(
-          `The create-room function returned an unexpected result: ${JSON.stringify(data)}`
+          `Room was created, but could not be retrieved: ${roomError.message}`
         )
       }
 
-      const roomData = await loadRoomById(roomId)
-
       if (!roomData) {
-        throw new Error('The room could not be loaded.')
+        throw new Error('The newly created room could not be found.')
       }
 
-      await connectRoom(roomData)
+      await connectRoom(roomData as Room)
+
       notify('Room created. Share your code with your friends.')
     } catch (error) {
       notify(
