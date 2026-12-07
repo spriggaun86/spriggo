@@ -93,6 +93,19 @@ type DrawPayload = {
   segments: Segment[]
 }
 
+type SolvedPayload = {
+  uid?: string
+  username?: string
+}
+
+// What the database privately tells each player about the current game.
+// Skribblo: { role: 'artist', word } or { role: 'guesser' }
+// Secret Identity: { role: 'impostor' } or { role: 'civilian' }
+type PrivateInfo = {
+  role?: string
+  word?: string
+}
+
 type RpcRoomResult = {
   room_id?: string
   id?: string
@@ -324,21 +337,6 @@ const DRAW_WORDS = [
   'Ferris wheel', 'Dragonfly', 'Binoculars', 'Hammock', 'Saxophone',
 ]
 
-const IDENTITIES = [
-  'A famous detective',
-  'A secret agent',
-  'A time traveller',
-  'A professional chef',
-  'An astronaut',
-  'A billionaire inventor',
-  'A mysterious magician',
-  'A world-famous athlete',
-  'A movie director',
-  'A wildlife explorer',
-  'A master musician',
-  'A royal bodyguard',
-]
-
 const RANKS = [
   { name: 'Rookie', min: 0 },
   { name: 'Contender', min: 100 },
@@ -478,6 +476,32 @@ async function resolveRoom(
   return fetchRoomByCode(roomCode)
 }
 
+// Asks the database for this player's private role/word. The database only
+// ever returns the caller's own row.
+async function fetchPrivateInfo(roomId: string): Promise<PrivateInfo> {
+  if (!supabase) return {}
+
+  const { data, error } = await supabase.rpc('spriggo_get_my_game_secret', {
+    p_room_id: roomId,
+  })
+
+  if (error || !data || typeof data !== 'object') return {}
+
+  const value = (Array.isArray(data) ? data[0] : data) as
+    | Record<string, unknown>
+    | null
+    | undefined
+
+  if (!value) return {}
+
+  const wordCandidate = value.word ?? value.secret_answer ?? value.secret
+
+  return {
+    role: typeof value.role === 'string' ? value.role : undefined,
+    word: typeof wordCandidate === 'string' ? wordCandidate : undefined,
+  }
+}
+
 export default function App() {
   const [userId, setUserId] = useState('')
   const [username, setUsername] = useState('')
@@ -503,6 +527,9 @@ export default function App() {
   const [gameChoice, setGameChoice] = useState<[string, string] | null>(null)
   const [selectedChoice, setSelectedChoice] = useState('')
   const [privateSecret, setPrivateSecret] = useState('')
+  const [myRole, setMyRole] = useState('')
+  const [roleVisible, setRoleVisible] = useState(false)
+  const [solvedBy, setSolvedBy] = useState('')
   const [isDrawing, setIsDrawing] = useState(false)
   const [canvasColor, setCanvasColor] = useState('#111111')
   const [brush, setBrush] = useState(5)
@@ -517,6 +544,7 @@ export default function App() {
   const lastPointRef = useRef<{ x: number; y: number } | null>(null)
   const pendingSegmentsRef = useRef<Segment[]>([])
   const gameStateRef = useRef<GameBroadcast>({})
+  const startedRef = useRef(false)
 
   const notify = useCallback((message: string) => {
     setNotice(message)
@@ -628,6 +656,10 @@ export default function App() {
 
   const isHost = Boolean(room && room.host_id === userId)
 
+  // In Skribblo the database picks a random artist (not always the host) and
+  // privately tells that player their role.
+  const isArtist = Boolean(room && room.game === 'draw' && myRole === 'artist')
+
   const currentRank = getRank(rankXp)
   const nextRank = RANKS.find((rank) => rank.min > rankXp)
 
@@ -726,11 +758,15 @@ export default function App() {
     setPromptKind('TRUTH')
     setGameInput('')
     setPrivateSecret('')
+    setMyRole('')
+    setRoleVisible(false)
+    setSolvedBy('')
     setGameChoice(null)
     setSelectedChoice('')
     setIsDrawing(false)
 
     gameStateRef.current = {}
+    startedRef.current = false
     pendingSegmentsRef.current = []
     lastPointRef.current = null
 
@@ -753,6 +789,16 @@ export default function App() {
     setMessages([])
     setChatDraft('')
     resetGameState()
+  }
+
+  async function loadPrivateInfo(roomId: string): Promise<PrivateInfo> {
+    const info = await fetchPrivateInfo(roomId)
+
+    setMyRole(info.role ?? '')
+
+    if (info.word) setPrivateSecret(info.word)
+
+    return info
   }
 
   async function connectRoom(nextRoom: Room) {
@@ -833,6 +879,13 @@ export default function App() {
           setGameStarted(state.gameStarted)
         }
 
+        // First time this player hears the game has started: ask the database
+        // for their private role/word.
+        if (state.gameStarted === true && !startedRef.current) {
+          startedRef.current = true
+          void loadPrivateInfo(nextRoom.id)
+        }
+
         if (typeof state.gamePrompt === 'string') {
           setGamePrompt(state.gamePrompt)
         }
@@ -849,7 +902,7 @@ export default function App() {
       .on('broadcast', { event: 'draw' }, ({ payload }) => {
         const data = payload as DrawPayload
 
-        // The drawer already painted these strokes locally.
+        // The artist already painted these strokes locally.
         if (!data || data.uid === userId || !Array.isArray(data.segments)) {
           return
         }
@@ -874,6 +927,15 @@ export default function App() {
       })
       .on('broadcast', { event: 'clear-drawing' }, () => {
         wipeCanvas()
+      })
+      .on('broadcast', { event: 'solved' }, ({ payload }) => {
+        const data = payload as SolvedPayload
+
+        setSolvedBy(
+          typeof data?.username === 'string' && data.username
+            ? data.username
+            : 'Someone'
+        )
       })
       .subscribe(async (status) => {
         if (status === 'SUBSCRIBED') {
@@ -1021,33 +1083,6 @@ export default function App() {
     }
   }
 
-  async function getPrivateGameSecret() {
-    if (!supabase || !room) return ''
-
-    const { data, error } = await supabase.rpc('spriggo_get_my_game_secret', {
-      p_room_id: room.id,
-    })
-
-    if (error || !data) return ''
-
-    if (typeof data === 'string') return data
-
-    const value = (Array.isArray(data) ? data[0] : data) as
-      | Record<string, unknown>
-      | null
-
-    if (!value) return ''
-
-    const secret =
-      value.secret_answer ??
-      value.secret ??
-      value.word ??
-      value.role ??
-      value.identity
-
-    return typeof secret === 'string' ? secret : ''
-  }
-
   async function startGame() {
     if (!supabase || !room || !isHost || roomLoading) return
 
@@ -1066,8 +1101,8 @@ export default function App() {
     if (room.game === 'questions') {
       secret = gameInput.trim()
 
-      if (!secret) {
-        notify('Enter the secret answer before starting.')
+      if (secret.length < 2) {
+        notify('Enter a secret answer of at least 2 characters.')
         return
       }
     }
@@ -1076,23 +1111,25 @@ export default function App() {
       secret = randomItem(DRAW_WORDS)
     }
 
-    if (room.game === 'identity') {
-      secret = randomItem(IDENTITIES)
-    }
-
     try {
+      // The database function names this argument p_secret.
       const { error } = await supabase.rpc('spriggo_start_game', {
         p_room_id: room.id,
-        p_secret_answer: secret || null,
+        p_secret: secret || null,
       })
 
       if (error) throw error
 
-      const privateValue = await getPrivateGameSecret()
+      // From here on this player already knows the game started.
+      startedRef.current = true
 
-      if (privateValue) {
-        setPrivateSecret(privateValue)
-      } else if (secret) {
+      // Skribblo and Secret Identity roles are dealt by the database, so ask
+      // it what this player received.
+      await loadPrivateInfo(room.id)
+
+      // 20 Questions keeps its answer on the server; the host typed it, so
+      // the host can see it.
+      if (room.game === 'questions') {
         setPrivateSecret(secret)
       }
 
@@ -1104,11 +1141,11 @@ export default function App() {
         kind = randomKind()
         prompt = kind === 'TRUTH' ? randomItem(TRUTHS) : randomItem(DARES)
       } else if (room.game === 'draw') {
-        prompt = 'The drawer has received a secret word.'
+        prompt = 'One player was chosen to draw. Everyone else guesses.'
       } else if (room.game === 'rather') {
         selectedPair = randomItem(WOULD_YOU_RATHER)
       } else if (room.game === 'identity') {
-        prompt = 'Your secret identity is ready. Keep it hidden.'
+        prompt = 'Your secret role has been dealt. Keep it hidden.'
       } else {
         prompt = 'Ask yes-or-no questions to discover the answer.'
       }
@@ -1173,6 +1210,7 @@ export default function App() {
     if (!supabase || !room || !gameInput.trim()) return
 
     try {
+      // spriggo_check_guess returns true or false.
       const { data, error } = await supabase.rpc('spriggo_check_guess', {
         p_room_id: room.id,
         p_guess: gameInput.trim(),
@@ -1180,19 +1218,14 @@ export default function App() {
 
       if (error) throw error
 
-      const result = data as { correct?: boolean; message?: string } | boolean | null
-
-      const correct =
-        result === true ||
-        (typeof result === 'object' && result !== null && Boolean(result.correct))
-
-      if (correct) {
+      if (data === true) {
         notify('Correct guess!')
 
-        if (userId) {
-          void loadProfile(userId)
-          void loadLeaderboard()
-        }
+        void channelRef.current?.send({
+          type: 'broadcast',
+          event: 'solved',
+          payload: { uid: userId, username: username || 'Player' },
+        })
       } else {
         notify('Not quite. Try again.')
       }
@@ -1203,15 +1236,17 @@ export default function App() {
     }
   }
 
-  async function chooseSecretIdentity() {
-    const secret = await getPrivateGameSecret()
+  async function revealMyRole() {
+    if (!room) return
 
-    if (!secret) {
-      notify('Your secret identity is not available yet.')
+    const info = await loadPrivateInfo(room.id)
+
+    if (!info.role && !myRole) {
+      notify('Your secret role is not available yet.')
       return
     }
 
-    setPrivateSecret(secret)
+    setRoleVisible(true)
   }
 
   function drawLine(
@@ -1271,7 +1306,7 @@ export default function App() {
   }
 
   function beginDrawing(event: PointerEvent<HTMLCanvasElement>) {
-    if (!room || room.game !== 'draw' || !isHost) return
+    if (!room || room.game !== 'draw' || !isArtist || solvedBy) return
 
     const canvas = canvasRef.current
     if (!canvas) return
@@ -1309,7 +1344,7 @@ export default function App() {
   }
 
   function continueDrawing(event: PointerEvent<HTMLCanvasElement>) {
-    if (!isDrawing || !room || !isHost) return
+    if (!isDrawing || !room || !isArtist) return
 
     const position = pointerPosition(event)
     const previous = lastPointRef.current ?? position
@@ -1346,7 +1381,7 @@ export default function App() {
   }
 
   function clearCanvas() {
-    if (!isHost) return
+    if (!isArtist) return
 
     wipeCanvas()
 
@@ -1768,6 +1803,7 @@ export default function App() {
                         value={gameInput}
                         onChange={(event) => setGameInput(event.target.value)}
                         placeholder="Enter the secret object or person..."
+                        maxLength={100}
                       />
                       <small>
                         Keep this answer hidden from the other players.
@@ -1839,6 +1875,13 @@ export default function App() {
                           : 'Ask the host yes-or-no questions and narrow it down.'}
                       </p>
 
+                      {solvedBy && (
+                        <div className="private-secret">
+                          <span>ROUND SOLVED</span>
+                          <strong>{solvedBy} got it!</strong>
+                        </div>
+                      )}
+
                       <div className="game-answer-row">
                         <input
                           value={chatDraft}
@@ -1859,7 +1902,7 @@ export default function App() {
                         </button>
                       </div>
 
-                      {!isHost && (
+                      {!isHost && !solvedBy && (
                         <div className="game-answer-row">
                           <input
                             value={gameInput}
@@ -1872,6 +1915,7 @@ export default function App() {
                               }
                             }}
                             placeholder="Think you know it? Make a guess..."
+                            maxLength={100}
                           />
                           <button
                             onClick={() => void checkGuess()}
@@ -1892,13 +1936,13 @@ export default function App() {
                             SKRIBBLO / DRAWING BOARD
                           </div>
                           <h2>
-                            {isHost
+                            {isArtist
                               ? `YOUR WORD: ${privateSecret || 'Loading...'}`
                               : 'GUESS THE DRAWING'}
                           </h2>
                         </div>
 
-                        {isHost && (
+                        {isArtist && (
                           <button
                             className="clear-button"
                             onClick={clearCanvas}
@@ -1920,7 +1964,14 @@ export default function App() {
                         onPointerLeave={stopDrawing}
                       />
 
-                      {isHost ? (
+                      {solvedBy && (
+                        <div className="private-secret">
+                          <span>ROUND SOLVED</span>
+                          <strong>{solvedBy} got it!</strong>
+                        </div>
+                      )}
+
+                      {isArtist ? (
                         <div className="drawing-tools">
                           {[
                             '#ffffff',
@@ -1952,26 +2003,29 @@ export default function App() {
                           />
                         </div>
                       ) : (
-                        <div className="game-answer-row">
-                          <input
-                            value={gameInput}
-                            onChange={(event) =>
-                              setGameInput(event.target.value)
-                            }
-                            onKeyDown={(event) => {
-                              if (event.key === 'Enter') {
-                                void checkGuess()
+                        !solvedBy && (
+                          <div className="game-answer-row">
+                            <input
+                              value={gameInput}
+                              onChange={(event) =>
+                                setGameInput(event.target.value)
                               }
-                            }}
-                            placeholder="Guess the word..."
-                          />
-                          <button
-                            onClick={() => void checkGuess()}
-                            aria-label="Submit guess"
-                          >
-                            <Send size={17} />
-                          </button>
-                        </div>
+                              onKeyDown={(event) => {
+                                if (event.key === 'Enter') {
+                                  void checkGuess()
+                                }
+                              }}
+                              placeholder="Guess the word..."
+                              maxLength={100}
+                            />
+                            <button
+                              onClick={() => void checkGuess()}
+                              aria-label="Submit guess"
+                            >
+                              <Send size={17} />
+                            </button>
+                          </div>
+                        )
                       )}
                     </div>
                   )}
@@ -2025,20 +2079,22 @@ export default function App() {
                       </div>
                       <h2>WHO ARE YOU?</h2>
                       <p>
-                        Your identity is private. Ask questions to discover
-                        your role.
+                        Your role is private. Ask questions, watch the room
+                        and do not give yourself away.
                       </p>
                       <button
                         className="secondary-button"
-                        onClick={() => void chooseSecretIdentity()}
+                        onClick={() => void revealMyRole()}
                       >
-                        REVEAL MY IDENTITY <Eye size={16} />
+                        REVEAL MY ROLE <Eye size={16} />
                       </button>
 
-                      {privateSecret && (
+                      {roleVisible && (
                         <div className="private-secret">
-                          <span>YOUR PRIVATE IDENTITY</span>
-                          <strong>{privateSecret}</strong>
+                          <span>YOUR PRIVATE ROLE</span>
+                          <strong>
+                            {myRole ? myRole.toUpperCase() : '...'}
+                          </strong>
                         </div>
                       )}
                     </div>
