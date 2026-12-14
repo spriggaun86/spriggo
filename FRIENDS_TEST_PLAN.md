@@ -2,44 +2,45 @@
 
 ## Before inviting everyone
 
-1. Set up Supabase and put the project URL + public anon/publishable key in `.env`.
-2. Run `npm install` and `npm run build`.
-3. Deploy the `dist` folder to Netlify Drop or Cloudflare Pages.
-4. Open the public URL once yourself. Confirm the header says `LIVE ROOMS`, not `PREVIEW MODE`.
+1. Add the Supabase Project URL and public anon/publishable key as build environment variables.
+2. Ensure Supabase Realtime is enabled.
+3. Run `npm install` and `npm run build`.
+4. Deploy the generated `dist` folder.
+5. Open the public URL. With credentials configured, the header should show **LIVE ROOMS**. Without credentials, it should show **PREVIEW MODE**.
 
-## Match 1 — Truth or Dare (2–4 players)
+## Preview-mode checks (no Supabase required)
 
-1. Player A chooses a username and creates a Truth or Dare room.
-2. Player A shares the six-character room code.
-3. Players B/C open the same public site, choose Truth or Dare, enter the code and join.
-4. Check that everyone appears in the lobby.
-5. Host starts. Try Truth, Dare and room chat.
-6. Host clicks **Finish match · Claim 100 RP**.
-7. Each player's browser should show `+100 RP` and the rank total should increase by 100.
+1. Open the site without Supabase environment variables.
+2. Save a username and confirm a success message appears.
+3. Choose a game and create a room.
+4. Confirm the local lobby opens and the header still says **PREVIEW MODE**.
+5. Start a game, use its controls and send a chat message.
+6. Finish the match as host and confirm the browser gains 100 RP.
+7. Refresh the page and confirm the rank total remains saved.
+8. Finish the same room again or reload it; the same room code must not award a second time on that browser.
 
-## Match 2 — Skribblo (2–4 players)
+## Cross-device playtest
 
-1. Create a Skribblo room and invite the others with the room code.
-2. Start the game.
-3. Select a colour and draw on the canvas.
-4. Check whether strokes appear on the other players' screens.
-5. Try chat guesses and clear canvas.
-6. Host finishes the match; each browser should receive another 100 RP.
+1. Configure Supabase Realtime and deploy the site.
+2. Player A saves a username and creates a room.
+3. Player A shares the six-character room code.
+4. Players B/C open the same public site, choose the same game and join with the code.
+5. Check player presence, lobby state, game-state broadcasts and room chat.
+6. Test Skribblo drawing and confirm strokes appear on other players' screens.
+7. Host clicks **Finish match · Claim 100 RP**.
+8. Each browser should show the completion notice and add 100 RP locally.
 
-## Match 3 — Chaos Arena (2–4 players)
+## Games checklist
 
-1. Create and join a Chaos Arena room.
-2. Start and try the challenge rounds.
-3. Compare the shared round/score state.
-4. Host finishes the match and award 100 RP.
+Test all ten: Truth or Dare, 20 Questions, Skribblo, Would You Rather?, Word Battle, Secret Identity, Memory Mayhem, Blind Ranking, Co-op Escape Room and Chaos Arena.
 
 ## Rank checks
 
-- RP is stored per browser/device in local storage.
-- A player should only receive one 100 RP reward for a given room code on that device.
-- The current MVP thresholds are Rookie 0, Bronze 300, Silver 700, Gold 1,200, Platinum 1,900, Diamond 2,800, Master 4,000, Grandmaster 5,500, Mythic 7,500 and Unemployed 10,000 RP.
-- Use a new room for each match because a completed room can only award RP once per player/device.
+- Rank points persist in that browser's local storage.
+- Each browser claims at most one 100 RP reward for a given room code.
+- Rank thresholds: Rookie 0, Bronze 300, Silver 700, Gold 1,200, Platinum 1,900, Diamond 2,800, Master 4,000, Grandmaster 5,500, Mythic 7,500 and Unemployed 10,000 RP.
+- Use a new room code for each match.
 
-## Report a problem
+## Known prototype limitation
 
-Record the game, device/browser, whether the header showed LIVE ROOMS, the room code (do not post it publicly), and what each player saw. Never send your Supabase service-role key or `.env` file.
+Rewards are not global or tamper-proof. The current Realtime broadcast is for friend playtesting only; do not attach cash prizes or paid competitions until match completion and RP awards are enforced server-side.
