@@ -112,7 +112,7 @@ export default function App(){
    channelRef.current=channel
  }
  const createRoom=(game:Game)=>connectRoom(makeCode(),game,true)
- const joinRoom=()=>{const game=activeGame||GAMES[0];const code=roomInput.trim().toUpperCase();if(code.length<4){notify('Enter a valid room code.');return}connectRoom(code,game,false);setShowJoin(false)}
+ const joinRoom=()=>{const code=roomInput.trim().toUpperCase();if(code.length<4){notify('Enter a valid room code.');return}if(!supabase){notify('Preview mode cannot join rooms on other devices. Create a local room to test.');return}const game=activeGame||GAMES[0];connectRoom(code,game,false);setShowJoin(false)}
  const leaveRoom=()=>{channelRef.current?.unsubscribe();channelRef.current=null;setRoom(null);setActiveGame(null);setGameInput('')}
  useEffect(()=>{roomRef.current=room},[room])
  useEffect(()=>()=>{channelRef.current?.unsubscribe()},[])
@@ -120,7 +120,7 @@ export default function App(){
  const addMessage=()=>{if(!room||!chatDraft.trim())return;const message:Msg={id:crypto.randomUUID(),name:username,text:chatDraft.trim().slice(0,240),time:new Date().toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'})};publish({...room,messages:[...room.messages.slice(-39),message]});setChatDraft('')}
  const startGame=()=>{if(!room)return;publish({...room,started:true});}
  const selectGame=(game:Game)=>{setActiveGame(game);setShowJoin(true)}
- const saveName=()=>{const v=nameDraft.trim();if(v.length<3||v.length>16||!/^[\p{L}\p{N}_]+$/u.test(v)){notify('Use 3–16 letters, numbers or underscores.');return}setUsername(v);localStorage.setItem('spriggo_name',v);setShowName(false)}
+ const saveName=()=>{const v=nameDraft.trim();if(v.length<3||v.length>16||!/^[\p{L}\p{N}_]+$/u.test(v)){notify('Use 3–16 letters, numbers or underscores.');return}setUsername(v);localStorage.setItem('spriggo_name',v);setShowName(false);notify('Username saved on this device.')}
 
  function GameContent(){
    if(!room||!activeGame)return null
